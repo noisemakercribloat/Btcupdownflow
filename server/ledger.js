@@ -9,7 +9,7 @@ const save=()=>{fs.writeFileSync(F+'.tmp',JSON.stringify(L));fs.renameSync(F+'.t
 export function record(c,p){
   if(p.pUp==null||c.ref==null)return;
   const e=L[c.slug]||(L[c.slug]={slug:c.slug,h:c.h,start:c.start,end:c.end,ref:c.ref});
-  const snap={t:Date.now(),secLeft:p.secLeft,pUp:p.pUp,pick:p.pick,state:p.state,marketUp:p.marketUp};
+  const snap={t:Date.now(),secLeft:p.secLeft,pUp:p.pUp,pick:p.pick,state:p.state,marketUp:p.marketUp,w:p.w?{adj:{up:p.w.upLiq,dn:p.w.downLiq,both:p.w.both},base:{up:p.w.base.upLiq,dn:p.w.base.downLiq,both:p.w.base.both}}:null};
   if(!e.early&&p.state!=='PRE-MARKET'){e.early=snap;save()}
   if(p.secLeft>=20&&p.secLeft<=90&&!e.late){e.late=snap;save()}      // checkpoint ~1 min before expiry
 }
@@ -31,3 +31,14 @@ export function stats(){
   return out;
 }
 export const recent=(n=40)=>Object.values(L).filter(e=>e.outcome).sort((a,b)=>b.end-a.end).slice(0,n);
+
+// Did the sentiment-adjusted 30c-touch forecast beat the chart-only one? (lower Brier = better)
+export function touchStats(){
+  const out={};
+  for(const h of[5,15]){
+    const r=Object.values(L).filter(e=>e.h===h&&e.touch&&e.early?.w);let b=0,a=0,n=0;
+    for(const e of r)for(const[k,t]of[['up',e.touch.up],['dn',e.touch.dn]]){b+=(e.early.w.base[k]-t)**2;a+=(e.early.w.adj[k]-t)**2;n++}
+    out[h+'m']={n:r.length,brierChartOnly:n?b/n:null,brierWithSentiment:n?a/n:null};
+  }
+  return out;
+}

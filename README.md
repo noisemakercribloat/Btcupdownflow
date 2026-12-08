@@ -37,3 +37,10 @@ It runs off the prediction path: a regime read every 2 min, and a 2-sentence exp
 1. Edit `vercel.json` and replace `YOUR-APP.up.railway.app` with your Railway domain.
 2. Import the same repo into Vercel (Framework: Other, no build command). `.vercelignore` keeps the backend out.
 3. The dashboard calls `/api/*` on its own domain and Vercel proxies it to Railway.
+
+The AI layer works with any OpenAI-compatible provider (OpenAI: `QWEN_BASE_URL=https://api.openai.com/v1`, `QWEN_MODEL=<model id>`). The three variables are all required.
+
+## Sentiment layer
+`server/sentiment.js` averages the order-book money lean into one sample per 30s, forecasts the next-5m and next-15m sentiment every ~3.5 min (long-run mean + learned persistence), and scores every forecast against what actually happened (error vs a "stays the same" baseline, plus whether it called BTC's direction). History persists in `DATA_DIR/sentiment.json`. Forecasts feed the 30¢-touch simulation as a drift.
+
+Forecast method: a ridge regression over fast sentiment, slow (~30 min) sentiment, momentum and BTC's recent return is trained on the app's own history and used only if it beats the best naive baseline on held-out data; otherwise it falls back to mean + persistence. Strength (weak/moderate/strong) is measured against how much sentiment normally swings, so a strong call appears only when sentiment is unusual.

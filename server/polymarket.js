@@ -19,10 +19,33 @@ async function lookup(c){
     c.endISO=m.endDate;c.found=true;
   }catch{}
 }
+const cl=(x,a=-1,b=1)=>Math.max(a,Math.min(b,x));
+function track(c,mid){ // remember the extremes the UP price actually touched (30c check) + short history
+  c.midUp=mid;c.midT=Date.now();c.minUp=Math.min(c.minUp??1,mid);c.maxUp=Math.max(c.maxUp??0,mid);
+  (c.hist||(c.hist=[])).push({t:c.midT,mid});if(c.hist.length>150)c.hist.shift();
+}
+// Real money on the books: $ resting within 10c of each book's mid. Money leaning UP = bids on UP + asks on DOWN.
+const dep=(a,m)=>a.filter(x=>Math.abs(+x.price-m)<=.10).reduce((t,x)=>t+ +x.price*+x.size,0);
+async function pollBook(c){
+  try{
+    const [u,d]=await Promise.all([c.up,c.dn].map(t=>fetch(`${CLOB}/book?token_id=${t}`,{signal:AbortSignal.timeout(3000)}).then(r=>r.json())));
+    const bb=Math.max(...u.bids.map(x=>+x.price)),ba=Math.min(...u.asks.map(x=>+x.price));
+    if(!isFinite(bb)||!isFinite(ba))return pollMid(c);
+    const mid=(bb+ba)/2,dm=1-mid,upBid=dep(u.bids,mid),upAsk=dep(u.asks,mid),dnBid=dep(d.bids,dm),dnAsk=dep(d.asks,dm);
+    const up=upBid+dnAsk,dn=upAsk+dnBid;
+    c.spread=ba-bb;c.sent={imb:up+dn?(up-dn)/(up+dn):0,depth:up+dn};track(c,mid);
+  }catch{}
+}
+// Sentiment score in [-1,1]: + = money/momentum leaning UP. Blends book imbalance with the last ~30s move of the market price.
+export function sentiment(c){
+  const h=c.hist||[];if(!h.length||!c.sent)return null;
+  const now=h.at(-1),old=h.find(x=>now.t-x.t<=35000)||h[0],mom=now.mid-old.mid;
+  return{score:cl(.5*c.sent.imb+.5*cl(mom/.06)),imb:c.sent.imb,mom,spread:c.spread,depth:c.sent.depth};
+}
 async function pollMid(c){
   try{
     const r=await(await fetch(`${CLOB}/midpoint?token_id=${c.up}`,{signal:AbortSignal.timeout(3000)})).json();
-    if(r?.mid!=null){c.midUp=+r.mid;c.midT=Date.now()}
+    if(r?.mid!=null)track(c,+r.mid)
   }catch{}
 }
 async function settleFromGamma(c){
@@ -45,7 +68,7 @@ export function scan(now=Date.now()){
       let c=contracts.get(s);
       if(!c){c={slug:s,h,start,end:start+len,found:false,tried:0};contracts.set(s,c)}
       if(!c.found&&now-c.tried>(k>0?15000:3000))lookup(c);
-      if(c.found&&k>=0&&k<=1&&now-(c.midT||0)>3000)pollMid(c);
+      if(c.found&&k>=0&&k<=1&&now-(c.midT||0)>3000)(k===0?pollBook:pollMid)(c);
       out.push(c);
     }
   }

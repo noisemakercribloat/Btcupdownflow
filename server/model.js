@@ -50,3 +50,29 @@ export function predict({ref,I,secLeft,windowSec,marketUp,dataAgeMs,candleOpen})
   else state='SIGNAL';
   return{...base,z,tilt:T,pUp:p,pDown:1-p,pick:p>=.5?'UP':'DOWN',confidence:conf,edge,state,reason};
 }
+
+// 30¢ watch: Monte Carlo of the contract's own price path from now to expiry.
+// The 30c question is about the MARKET price, so when Polymarket's price is known the path starts from it.
+// Sentiment adds a short-lived drift (decays over ~60s). KAPPA is an untuned prior; the ledger scores it against chart-only.
+const KAPPA=.3;
+const gauss=()=>Math.sqrt(-2*Math.log(1-Math.random()))*Math.cos(2*Math.PI*Math.random());
+const invPhi=p=>{let a=-8,b=8;for(let i=0;i<40;i++){const m=(a+b)/2;Phi(m)<p?a=m:b=m}return(a+b)/2};
+function sim({I,secLeft,x0,drift,drift2=0,N,lvl}){
+  const step=5,n=Math.floor(secLeft/step),ss=I.sigma/Math.sqrt(60)*Math.sqrt(step);let up=0,dn=0,both=0;
+  for(let i=0;i<N;i++){
+    let x=x0,l=0,h=0;
+    for(let k=0;k<=n;k++){
+      if(k>0){const e=Math.exp(-k*step/60);x+=ss*(gauss()+KAPPA*(drift*e+drift2*.5*(1-e)))} // current sentiment fades; forecast sentiment takes over
+      const tau=Math.max(secLeft-k*step,0)/60,p=Phi(x/Math.max(I.sigma*Math.sqrt(tau),BASIS_FLOOR));
+      if(p<=lvl)l=1;if(p>=1-lvl)h=1;if(l&&h)break;
+    }
+    up+=l;dn+=h;both+=l&h;
+  }
+  return{upLiq:up/N,downLiq:dn/N,both:both/N};
+}
+export function whipsaw({I,ref,secLeft,midUp,drift=0,drift2=0,N=400,lvl=.30}){
+  if(ref==null||secLeft<5)return null;
+  const sd0=Math.max(I.sigma*Math.sqrt(secLeft/60),BASIS_FLOOR);
+  const x0=midUp!=null?invPhi(clamp(midUp,.02,.98))*sd0:Math.log(I.px/ref);   // start from the market's own price
+  return{...sim({I,secLeft,x0,drift,drift2,N,lvl}),base:sim({I,secLeft,x0,drift:0,drift2:0,N,lvl}),startedFromMarket:midUp!=null};
+}
