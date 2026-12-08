@@ -1,9 +1,10 @@
 // Optional Qwen intelligence layer (OpenAI-compatible Chat Completions). Never on the prediction path:
 // runs fire-and-forget, fails closed, and the quant engine works identically with it off.
-const KEY=process.env.QWEN_API_KEY,BASE=(process.env.QWEN_BASE_URL||'').replace(/\/$/,''),MODEL=process.env.QWEN_MODEL;
+// Defaults match the Bitget hackathon endpoint; override with env vars if yours differs. Only the key is required.
+const KEY=process.env.QWEN_API_KEY,BASE=(process.env.QWEN_BASE_URL||'https://hackathon.bitgetops.com/v1').replace(/\/$/,''),MODEL=process.env.QWEN_MODEL||'qwen3.8-max';
 const EXTRA=(()=>{try{return JSON.parse(process.env.QWEN_EXTRA||'{}')}catch{return{}}})(); // e.g. {"enable_thinking":false}
 export const enabled=!!(KEY&&BASE&&MODEL);
-export const insight={enabled,model:enabled?MODEL:null,status:enabled?'idle':'disabled (set QWEN_API_KEY, QWEN_BASE_URL, QWEN_MODEL)',regime:null,regimeT:0,explanations:{}};
+export const insight={enabled,model:enabled?MODEL:null,status:enabled?'idle':'disabled (set QWEN_API_KEY)',regime:null,regimeT:0,explanations:{}};
 
 const RULES=`You are a market-intelligence assistant for a Bitcoin Up/Down prediction system.
 Use ONLY the supplied data. Never invent prices, indicators, news or events.
@@ -22,7 +23,7 @@ async function call(task,data){
         messages:[{role:'system',content:RULES+'\n'+task},{role:'user',content:JSON.stringify(data)}]})});
     if(!r.ok)throw new Error('HTTP '+r.status);
     const o=JSON.parse((await r.json()).choices[0].message.content);fails=0;insight.status='ok';return o;
-  }catch(e){insight.status='error: '+e.message;if(++fails>=3){pausedUntil=Date.now()+300e3;fails=0;insight.status+=' (paused 5 min)'}return null}
+  }catch(e){insight.status='error: '+e.message+(e.cause?' ('+(e.cause.code||e.cause.message)+')':'');if(++fails>=3){pausedUntil=Date.now()+300e3;fails=0;insight.status+=' (paused 5 min)'}return null}
 }
 const str=(v,n=400)=>typeof v==='string'?v.slice(0,n):'';
 
