@@ -11,10 +11,10 @@ async function tick(){
   const I=indicators(feed);
   state.markets=cs.filter(c=>c.start*1000>now-c.h*60e3&&c.start*1000<now+2*c.h*60e3).map(c=>{
     const live=now>=c.start*1000&&now<c.end*1000;
-    if(live&&c.ref==null){const o=kl(c.start);if(o)c.ref=o.o}            // proxy reference: Binance open at window start
+    if(live&&c.ref==null){const o=kl(c.start-60);if(o)c.ref=(o.o+o.c)/2}  // proxy: Binance mean of the 60s before start (Chainlink TWAP-60s)
     const secLeft=Math.round((c.end*1000-now)/1000),upcoming=now<c.start*1000;
     const mkt=c.midUp!=null&&now-c.midT<15000?c.midUp:null;
-    const p=predict({ref:upcoming?null:c.ref,I,secLeft:upcoming?c.h*60:secLeft,windowSec:c.h*60,marketUp:mkt,dataAgeMs:now-feed.t});
+    const p=predict({ref:upcoming?null:c.ref,I,secLeft:upcoming?c.h*60:secLeft,windowSec:c.h*60,marketUp:mkt,candleOpen:kl(c.end-60)?.o,dataAgeMs:now-feed.t});
     if(live)ledger.record(c,p);
     return{slug:c.slug,h:c.h,start:c.start,end:c.end,status:live?'LIVE':'UPCOMING',found:c.found,question:c.question,
       resolutionSource:c.resolutionSource,rules:c.rules,...p};

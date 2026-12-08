@@ -11,7 +11,9 @@ Node backend (no dependencies, Node 18+) + dashboard. `npm start`, open http://l
 
 Pre-market: upcoming contracts show a near-50/50 estimate; once the window opens the reference is set and the live model takes over.
 
-Known gaps (next milestones): the reference price is the Binance open, not Polymarket's actual resolution feed (Chainlink); no implied-vol input; 5m and 15m share one model; no backtester beyond the live ledger. Hosting needs a long-running Node host (Railway, Render, Fly), not static Vercel. The previous page is kept as `calm.html`.
+Resolution (confirmed from live contract rules): Up if Chainlink BTC/USD 60s TWAP at window end >= TWAP at window start. The model uses a Binance proxy for the start TWAP and forecasts the end TWAP (in the last minute, part is already locked in), with a basis-noise floor.
+
+Known gaps (next milestones): the reference is a Binance proxy, not the real Chainlink stream (second-level Binance trades or the Chainlink feed would tighten it); no implied-vol input; 5m and 15m share one model; no backtester beyond the live ledger. Hosting needs a long-running Node host (Railway, Render, Fly), not static Vercel. The previous page is kept as `calm.html`.
 
 ## Qwen intelligence layer (optional)
 `server/qwen.js` uses any OpenAI-compatible Chat Completions endpoint. Set (values come from your Qwen console; the key is region-specific, so use the matching base URL and the exact model ID):

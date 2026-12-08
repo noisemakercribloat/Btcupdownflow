@@ -20,14 +20,23 @@ export function indicators(feed){
 export function tilt(I){
   return .6*clamp(.35*I.obi+.35*clamp(I.volDelta*3)+.15*clamp((I.ema9-I.ema21)/I.px*2000)+.15*clamp((I.px-I.vwap)/I.px*2000));
 }
-export function predict({ref,I,secLeft,windowSec,marketUp,dataAgeMs}){
+// Polymarket resolves on Chainlink's 60s TWAP at end vs 60s TWAP at start, not spot vs open.
+// Forecast the final TWAP: mean + log-variance, using the part of the last minute already elapsed.
+const BASIS_FLOOR=8e-5; // ~0.008% log noise for Binance-vs-Chainlink basis; stops overconfidence near expiry
+export function twapForecast(S,sigma1m,secLeft,candleOpen){
+  const vs=sigma1m*sigma1m/60;                      // log-variance per second
+  if(secLeft>60)return{mean:S,sd:Math.sqrt(vs*((secLeft-60)+20))};
+  const r=Math.max(secLeft,0),e=60-r,obs=e*((candleOpen??S)+S)/2;
+  return{mean:(obs+r*S)/60,sd:Math.sqrt(vs*r**3/10800)};
+}
+export function predict({ref,I,secLeft,windowSec,marketUp,dataAgeMs,candleOpen}){
   const tau=Math.max(secLeft,0)/60,base={secLeft,ref,price:I.px,sigma:I.sigma,regime:I.regime,marketUp:marketUp??null};
   if(dataAgeMs>15000)return{...base,state:'NO SIGNAL',reason:'Live data stale'};
   const T=tilt(I),w=clamp(secLeft/windowSec,0,1); // flow matters less as time runs out
   let p,z=null;
   if(ref==null){p=sig(.5*T);}                       // pre-market: no reference yet, near coin-flip
   else{
-    const sd=Math.max(I.sigma*Math.sqrt(tau),1e-6);z=Math.log(I.px/ref)/sd;
+    const f=twapForecast(I.px,I.sigma,secLeft,candleOpen),sd=Math.max(f.sd,BASIS_FLOOR);z=Math.log(f.mean/ref)/sd;
     p=sig(logit(clamp(Phi(z),.001,.999))+T*w);
   }
   p=clamp(p,.01,.99);
