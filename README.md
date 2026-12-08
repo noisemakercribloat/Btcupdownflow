@@ -1,0 +1,37 @@
+# BTC Up/Down Predictor (milestone 1)
+Node backend (no dependencies, Node 18+) + dashboard. `npm start`, open http://localhost:3000. `npm test` checks the model.
+
+| Module | Role |
+|---|---|
+| `server/polymarket.js` | Scanner + contract intelligence: finds current/upcoming `btc-updown-{5,15}m-{ts}` markets via Gamma, reads rules and resolution source, polls CLOB midpoint |
+| `server/data.js` | Binance 1m candles (with taker volume) and order-book imbalance |
+| `server/model.js` | Baseline probability: z = ln(price/reference) ÷ (σ·√time left), plus a bounded flow/momentum tilt (RSI/MACD/EMA/VWAP, volume delta, book imbalance). Returns NO SIGNAL when evidence is weak |
+| `server/ledger.js` | Freezes an early and a ~1-minute-before-expiry prediction per contract, settles it, scores accuracy and Brier vs Polymarket's price (`data/ledger.json`) |
+| `server/server.js` | `/api/state`, `/api/ledger`, static dashboard |
+
+Pre-market: upcoming contracts show a near-50/50 estimate; once the window opens the reference is set and the live model takes over.
+
+Known gaps (next milestones): the reference price is the Binance open, not Polymarket's actual resolution feed (Chainlink); no implied-vol input; 5m and 15m share one model; no backtester beyond the live ledger. Hosting needs a long-running Node host (Railway, Render, Fly), not static Vercel. The previous page is kept as `calm.html`.
+
+## Qwen intelligence layer (optional)
+`server/qwen.js` uses any OpenAI-compatible Chat Completions endpoint. Set (values come from your Qwen console; the key is region-specific, so use the matching base URL and the exact model ID):
+```
+QWEN_API_KEY=...
+QWEN_BASE_URL=https://ap-southeast-1.maas.qwencloudapi.com/compatible-mode/v1   # Singapore example
+QWEN_MODEL=<exact model id>
+QWEN_EXTRA={"enable_thinking":false}   # optional extra body fields, JSON
+```
+It runs off the prediction path: a regime read every 2 min, and a 2-sentence explanation once per new SIGNAL. Output is JSON-validated against fixed enums, calls time out at 15 s, and 3 straight failures pause it for 5 min. It is never asked for UP/DOWN probabilities. With no env vars the dashboard simply omits AI panels.
+
+## Deploy: Railway (backend) + Vercel (dashboard)
+**1. Railway**
+1. Push this folder to GitHub, then Railway → New Project → Deploy from repo. `railway.json` sets `npm start`.
+2. Add a Volume (mount path `/data`) and set `DATA_DIR=/data`, otherwise the ledger is wiped on every deploy.
+3. Optional Qwen variables: `QWEN_API_KEY`, `QWEN_BASE_URL`, `QWEN_MODEL`, `QWEN_EXTRA`.
+4. Settings → Networking → Generate Domain, then check `https://<domain>/api/state` returns JSON.
+5. Keep it at one replica: the ledger and scanner state live in that single process.
+
+**2. Vercel**
+1. Edit `vercel.json` and replace `YOUR-APP.up.railway.app` with your Railway domain.
+2. Import the same repo into Vercel (Framework: Other, no build command). `.vercelignore` keeps the backend out.
+3. The dashboard calls `/api/*` on its own domain and Vercel proxies it to Railway.

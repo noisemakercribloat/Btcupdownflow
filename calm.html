@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Enter both sides?</title>
+<style>
+:root{color-scheme:dark;--bg:#070a12;--panel:#0b0f1a;--line:#1a2133;--tx:#eef1f8;--mut:#7d89a6;--g:#22d36b;--r:#ff5468;--am:#f5b73b;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:760px;margin:auto;padding:16px}
+h1{margin:0;font-size:26px;letter-spacing:-.5px}
+.sub{color:var(--mut);margin:6px 0 16px;font-size:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:16px 18px;margin-bottom:14px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.name{font-size:18px;font-weight:700}
+.verdict{font-size:clamp(28px,8vw,44px);font-weight:800;letter-spacing:1px;margin:10px 0 4px}
+.ok{color:var(--g)}.no{color:var(--r)}.wt{color:var(--mut)}
+.why{color:var(--tx);font-size:14px;line-height:1.5}
+.nums{display:flex;gap:18px;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid var(--line);font-size:13px;color:var(--mut)}
+.nums b{display:block;color:var(--tx);font-size:16px;margin-top:2px}
+.px{display:flex;gap:22px;margin-top:10px;font-size:15px;color:var(--mut)}.px b{font-size:22px;color:var(--tx);margin-left:6px}
+.bt{margin-top:12px;font-size:13px;color:var(--mut);line-height:1.6}
+.strip{display:flex;gap:3px;flex-wrap:wrap;margin-top:8px}
+.strip i{width:10px;height:14px;border-radius:3px;display:block}
+.note{color:var(--mut);font-size:12px;line-height:1.6;margin-top:6px}
+</style>
+</head>
+<body>
+<main>
+<h1>Enter both sides?</h1>
+<div class="sub" id="clock">Loading…</div>
+<div id="cards"></div>
+<div class="note">Reads Binance 1-minute candles for the check and the Polymarket order book for the live YES / NO prices (mid of best bid and ask). The check looks at the last 15 minutes against the last 16 hours and says ENTER when volatility is low, not rising, not drifting one way and has no jump. Volatility tends to persist, so this is a good guide for the next 15 minutes, not a guarantee. The history strip replays the same check on past rounds using a model price (not real Polymarket prices): green square = both sides stayed above 30¢, red = both would have hit 30¢. Observation tool only; it places no orders.</div>
+</main>
+<script>
+// Tuning. LIQ is your liquidation price; ZB is its z-score (fair value 30¢/70¢ = 0.5244σ). Change both together.
+const LIQ=.30,ZB=.5244,G={PCT:.6,ACC:1.25,ER:.35,JUMP:4};
+const SYMS=['BTC','ETH'],D={},$=id=>document.getElementById(id);
+const rms=a=>Math.sqrt(a.reduce((s,v)=>s+v*v,0)/a.length);
+async function kl(sym){
+ for(const h of['https://api.binance.com','https://data-api.binance.vision']){
+  try{const j=await(await fetch(h+'/api/v3/klines?symbol='+sym+'USDT&interval=1m&limit=1000')).json();
+   if(Array.isArray(j))return j.map(x=>({t:x[0],o:+x[1],h:+x[2],l:+x[3],c:+x[4]}))}catch(e){}}
+ throw new Error('Binance unreachable')}
+function vols(k){const v=[];for(let i=15;i<k.length;i++){const a=[];for(let j=i-14;j<=i;j++)a.push(Math.log(k[j].c/k[j-1].c));v.push(rms(a))}return v}
+function gate(k,i,vp){
+ if(i<75)return null;
+ const seg=n=>{const a=[];for(let j=i-n+1;j<=i;j++)a.push(Math.log(k[j].c/k[j-1].c));return a};
+ const s15=seg(15),v5=rms(seg(5)),v15=rms(s15),v60=rms(seg(60));
+ let path=0;for(let j=i-14;j<=i;j++)path+=Math.abs(k[j].c-k[j-1].c);
+ const er=path?Math.abs(k[i].c-k[i-15].c)/path:0,acc=v5/v15,jump=Math.max(...s15.map(Math.abs))/v60,pct=vp.filter(x=>x<=v15).length/vp.length,bad=[];
+ if(pct>G.PCT)bad.push('Volatility is high compared with the last 16 hours ('+Math.round(pct*100)+'th percentile)');
+ if(acc>G.ACC)bad.push('Volatility is picking up in the last 5 minutes');
+ if(er>G.ER)bad.push('Price is drifting one way instead of chopping');
+ if(jump>G.JUMP)bad.push('There was a sudden jump in the last 15 minutes');
+ return{ok:!bad.length,bad,v60,pct,acc,er,jump}}
+function replay(k,vp){
+ const rows=[];
+ for(let j=75;j+15<=k.length;j++){
+  if(k[j].t%9e5)continue;const g=gate(k,j-1,vp);if(!g)continue;
+  const K=k[j].o;let lo=0,hi=0;
+  for(let m=0;m<14;m++){const c=k[j+m],d=K*g.v60*Math.sqrt(14-m);if((c.l-K)/d<=-ZB)lo=1;if((c.h-K)/d>=ZB)hi=1}
+  rows.push({ok:g.ok,both:!!(lo&&hi)})}
+ return rows}
+
+// ---- live Polymarket YES / NO prices for the current round ----
+const PM={},c1=x=>(x*100).toFixed(1)+'¢',own=id=>SYMS.find(s=>PM[s]&&PM[s].mk&&(PM[s].mk.up===id||PM[s].mk.dn===id));
+const mid=b=>b&&b.b.size&&b.a.size?(Math.max(...b.b.keys())+Math.min(...b.a.keys()))/2:null;
+function pxHtml(s){const m=PM[s],u=m&&m.mk&&Date.now()-m.t<30000?mid(m.bk[m.mk.up]):null,d=u==null?null:mid(m.bk[m.mk.dn]);
+ return d==null?'<div class="px">Polymarket prices: waiting…</div>':'<div class="px">YES<b>'+c1(u)+'</b>NO<b>'+c1(d)+'</b></div>'}
+async function resolve(s,round){
+ const j=await(await fetch('https://gamma-api.polymarket.com/events?slug='+s.toLowerCase()+'-updown-15m-'+round)).json();
+ const m=j[0].markets[0],pj=x=>typeof x==='string'?JSON.parse(x):x,ids=pj(m.clobTokenIds),ui=pj(m.outcomes).findIndex(o=>/up/i.test(o));
+ PM[s]={mk:{up:ids[ui<0?0:ui],dn:ids[ui===1?0:1]},bk:{},t:0}}
+let ws=null;
+function poly(){
+ const w=new WebSocket('wss://ws-subscriptions-clob.polymarket.com/ws/market');ws=w;let hb;
+ w.onopen=async()=>{const round=Math.floor(Date.now()/9e5)*900;
+  for(;;){try{await Promise.all(SYMS.map(s=>resolve(s,round)));break}catch(e){await new Promise(r=>setTimeout(r,3000));if(w.readyState!==1)return}}
+  w.send(JSON.stringify({assets_ids:SYMS.flatMap(s=>[PM[s].mk.up,PM[s].mk.dn]),type:'market'}));
+  hb=setInterval(()=>w.send('PING'),10000)};
+ w.onmessage=e=>{if(e.data==='PONG')return;let m;try{m=JSON.parse(e.data)}catch{return}
+  (Array.isArray(m)?m:[m]).forEach(ev=>{
+   if(ev.event_type==='book'){const s=own(ev.asset_id);if(!s)return;
+    PM[s].bk[ev.asset_id]={b:new Map((ev.bids||ev.buys||[]).map(x=>[+x.price,+x.size])),a:new Map((ev.asks||ev.sells||[]).map(x=>[+x.price,+x.size]))};PM[s].t=Date.now()}
+   else if(ev.event_type==='price_change')(ev.price_changes||ev.changes||[]).forEach(c=>{const id=c.asset_id||ev.asset_id,s=own(id);if(!s)return;
+    const b=PM[s].bk[id]||(PM[s].bk[id]={b:new Map(),a:new Map()}),mp=/b/i.test(c.side)?b.b:b.a;+c.size>0?mp.set(+c.price,+c.size):mp.delete(+c.price);PM[s].t=Date.now()})})};
+ w.onerror=()=>w.close();w.onclose=()=>{clearInterval(hb);setTimeout(poly,2000)}}
+async function load(s){
+ try{const k=await kl(s);k.pop();const vp=vols(k),g=gate(k,k.length-1,vp);
+  D[s]={g,rows:replay(k,vp),t:Date.now(),err:null}}
+ catch(e){D[s]={err:e.message||'failed',t:Date.now()}}
+ render()}
+const stat=(rows,ok)=>{const r=rows.filter(x=>x.ok===ok),b=r.filter(x=>x.both).length;return r.length?b+' of '+r.length+' ('+Math.round(100*b/r.length)+'%)':'no rounds'};
+function render(){
+ const now=Date.now(),st=Math.floor(now/9e5)*900,el=now/1000-st,left=Math.max(0,Math.round(st+900-now/1000)),nx=left;
+ $('clock').textContent='Next round opens in '+Math.floor(nx/60)+':'+String(nx%60).padStart(2,'0')+' (UTC :00 / :15 / :30 / :45)';
+ $('cards').innerHTML=SYMS.map(s=>{
+  const d=D[s];
+  if(!d)return'<div class="card"><div class="name">'+s+'</div><div class="verdict wt">LOADING…</div></div>';
+  if(d.err||!d.g)return'<div class="card"><div class="name">'+s+'</div><div class="verdict wt">NO DATA</div><div class="why">'+(d.err||'Not enough candle history')+'</div></div>';
+  const g=d.g,late=el>90,v=g.ok?(late?'CALM — USE NEXT OPEN':'ENTER'):'WAIT',c=g.ok?(late?'wt':'ok'):'no';
+  const why=g.ok?(late?'Conditions are calm, but this round is '+Math.round(el/60*10)/10+' min old and prices may have left 50/50. Best entry is the next open.':'Low, steady volatility with no drift or jumps over the last 15 minutes.'):g.bad.join('<br>');
+  const R=d.rows,pass=stat(R,true),fail=stat(R,false);
+  return'<div class="card"><div class="row"><span class="name">'+s+'</span><span class="note">checked '+Math.round((now-d.t)/1000)+'s ago</span></div>'
+   +'<div class="verdict '+c+'">'+v+'</div>'+pxHtml(s)+'<div class="why">'+why+'</div>'
+   +'<div class="nums"><div>15m vs 16h volatility<b>'+Math.round(g.pct*100)+'th pct</b></div><div>Accelerating<b>'+g.acc.toFixed(2)+'×</b></div><div>Drift (0–1)<b>'+g.er.toFixed(2)+'</b></div></div>'
+   +'<div class="bt">Last '+R.length+' rounds, both sides hit '+Math.round(LIQ*100)+'¢ (model price):<br>when the check said ENTER: <b>'+pass+'</b><br>when it said WAIT: <b>'+fail+'</b></div>'
+   +'<div class="strip">'+R.slice(-48).map(x=>'<i style="background:'+(x.both?'var(--r)':'var(--g)')+';opacity:'+(x.ok?1:.35)+'"></i>').join('')+'</div>'
+   +'<div class="note">Bright squares = check said ENTER. Dim = check said WAIT.</div></div>'}).join('')}
+let lastSt=Math.floor(Date.now()/9e5);
+SYMS.forEach(load);poly();render();
+setInterval(()=>{const c=Math.floor(Date.now()/9e5);if(c!==lastSt){lastSt=c;if(ws)ws.close();setTimeout(()=>SYMS.forEach(load),4000)}render()},1000);
+setInterval(()=>SYMS.forEach(load),20000);
+</script>
+</body>
+</html>
