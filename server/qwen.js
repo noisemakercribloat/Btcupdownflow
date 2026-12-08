@@ -1,10 +1,10 @@
 // Optional Qwen intelligence layer (OpenAI-compatible Chat Completions). Never on the prediction path:
 // runs fire-and-forget, fails closed, and the quant engine works identically with it off.
-// Defaults match the Bitget hackathon endpoint; override with env vars if yours differs. Only the key is required.
-const KEY=process.env.QWEN_API_KEY,BASE=(process.env.QWEN_BASE_URL||'https://hackathon.bitgetops.com/v1').replace(/\/$/,''),MODEL=process.env.QWEN_MODEL||'qwen3.8-max';
+// Any OpenAI-compatible provider. All three are required, so a key is never sent to a host you didn't choose.
+const KEY=process.env.QWEN_API_KEY,BASE=(process.env.QWEN_BASE_URL||'').replace(/\/$/,''),MODEL=process.env.QWEN_MODEL;
 const EXTRA=(()=>{try{return JSON.parse(process.env.QWEN_EXTRA||'{}')}catch{return{}}})(); // e.g. {"enable_thinking":false}
 export const enabled=!!(KEY&&BASE&&MODEL);
-export const insight={enabled,model:enabled?MODEL:null,status:enabled?'idle':'disabled (set QWEN_API_KEY)',regime:null,regimeT:0,explanations:{}};
+export const insight={enabled,model:enabled?MODEL:null,status:enabled?'idle':'disabled (set QWEN_API_KEY, QWEN_BASE_URL, QWEN_MODEL)',regime:null,regimeT:0,explanations:{}};
 
 const RULES=`You are a market-intelligence assistant for a Bitcoin Up/Down prediction system.
 Use ONLY the supplied data. Never invent prices, indicators, news or events.
@@ -14,14 +14,24 @@ const ENUM={market_regime:['trending_up','trending_down','ranging','volatile','q
   momentum:['bullish','bearish','neutral'],buying_pressure:['buying','selling','balanced'],risk_level:['low','medium','high']};
 
 let fails=0,pausedUntil=0,busy=false;
-async function call(task,data){
+let useMCT=false,noTemp=false;
+async function call(task,data,retry=2){
   if(!enabled||Date.now()<pausedUntil)return null;
   try{
-    const r=await fetch(BASE+'/chat/completions',{method:'POST',signal:AbortSignal.timeout(15000),
-      headers:{'Content-Type':'application/json',Authorization:'Bearer '+KEY},
-      body:JSON.stringify({model:MODEL,temperature:.1,max_tokens:500,response_format:{type:'json_object'},...EXTRA,
-        messages:[{role:'system',content:RULES+'\n'+task},{role:'user',content:JSON.stringify(data)}]})});
-    if(!r.ok)throw new Error('HTTP '+r.status);
+    const body={model:MODEL,response_format:{type:'json_object'},...EXTRA,
+      [useMCT?'max_completion_tokens':'max_tokens']:500,
+      messages:[{role:'system',content:RULES+'\n'+task},{role:'user',content:JSON.stringify(data)}]};
+    if(!noTemp)body.temperature=.1;
+    const r=await fetch(BASE+'/chat/completions',{method:'POST',signal:AbortSignal.timeout(20000),
+      headers:{'Content-Type':'application/json',Authorization:'Bearer '+KEY},body:JSON.stringify(body)});
+    if(!r.ok){
+      const t=await r.text().catch(()=>'');
+      if(retry>0&&r.status===400){                       // adapt once to the model's accepted parameters
+        if(/max_completion_tokens/.test(t)&&!useMCT){useMCT=true;return call(task,data,retry-1)}
+        if(/temperature/.test(t)&&!noTemp){noTemp=true;return call(task,data,retry-1)}
+      }
+      throw new Error('HTTP '+r.status+' '+t.replace(/\s+/g,' ').slice(0,120));
+    }
     const o=JSON.parse((await r.json()).choices[0].message.content);fails=0;insight.status='ok';return o;
   }catch(e){insight.status='error: '+e.message+(e.cause?' ('+(e.cause.code||e.cause.message)+')':'');if(++fails>=3){pausedUntil=Date.now()+300e3;fails=0;insight.status+=' (paused 5 min)'}return null}
 }
