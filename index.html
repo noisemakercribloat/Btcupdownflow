@@ -27,13 +27,13 @@ table{width:100%;border-collapse:collapse;font-size:12px}td,th{padding:5px 4px;t
 <div class="note" style="margin-top:12px">Paper predictions only; no orders are placed. Each prediction targets the probability the specific Polymarket contract settles UP or DOWN, not the next candle. Contracts resolve on Chainlink's 60-second TWAP (end vs start), so “Reference” is a Binance proxy for the TWAP just before the window opens, and the model forecasts the final-minute average, not spot. Expect some basis error against Chainlink. The model is a baseline: distance from reference ÷ (volatility × √time left), nudged slightly by order flow and momentum. Trust it only once the track record beats the market's Brier score. <a href="calm.html" style="color:var(--mut)">Old calm monitor</a></div>
 </main><script>
 const $=id=>document.getElementById(id),pc=x=>x==null?'–':Math.round(x*100)+'%',usd=x=>x==null?'–':'$'+x.toLocaleString(undefined,{maximumFractionDigits:2}),
-mmss=s=>Math.floor(Math.max(0,s)/60)+':'+String(Math.max(0,s)%60).padStart(2,'0');
+mmss=s=>{s=Math.round(Math.max(0,s));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
 let INS={explanations:{}};
 function card(m){
  const pre=m.state==='PRE-MARKET',st=m.state==='SIGNAL'?'SIGNAL':pre?'PRE':'';
- const edge=m.edge==null?'–':(m.edge>=0?'+':'')+Math.round(m.edge*100)+' pts';
+ const edge=m.edge==null||pre?'–':(m.edge>=0?'+':'')+Math.round(m.edge*100)+' pts';
  return `<div class="card"><div class="row"><span class="name">BTC Up/Down ${m.h}m</span><span class="badge ${st}">${m.state}</span></div>
- <div class="pick ${m.state==='NO SIGNAL'?'mut':m.pick}">${m.state==='NO SIGNAL'?'NO SIGNAL':m.pick}</div>
+ <div class="pick ${m.state==='SIGNAL'?m.pick:'mut'}">${m.state==='SIGNAL'?m.pick:pre?'WAITING':'NO SIGNAL'}</div>
  <div class="sub">${m.reason||''}</div>
  <div class="row"><span>UP ${pc(m.pUp)}</span><span>DOWN ${pc(m.pDown)}</span></div>
  <div class="bar"><i style="width:${(m.pUp??.5)*100}%"></i></div>
