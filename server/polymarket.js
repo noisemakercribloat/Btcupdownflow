@@ -3,6 +3,8 @@ const GAMMA='https://gamma-api.polymarket.com',CLOB='https://clob.polymarket.com
 const pj=x=>typeof x==='string'?JSON.parse(x):x;
 export const HORIZONS=[5,15];
 export const contracts=new Map(); // slug -> contract
+export const errs={lookup:null,book:null,mid:null,settle:null}; // last structured error per call type
+const fail=(k,c,e)=>{errs[k]={t:Date.now(),slug:c?.slug,msg:String(e?.message||e)}};
 
 export function slug(h,start){return `btc-updown-${h}m-${start}`}
 
@@ -17,7 +19,7 @@ async function lookup(c){
     c.question=m.question;c.rules=(m.description||j[0].description||'').slice(0,600);
     c.resolutionSource=m.resolutionSource||(/chainlink/i.test(c.rules)?'Chainlink BTC/USD':/binance/i.test(c.rules)?'Binance BTC/USDT':'unknown');
     c.endISO=m.endDate;c.found=true;
-  }catch{}
+  }catch(e){fail('lookup',c,e)}
 }
 const cl=(x,a=-1,b=1)=>Math.max(a,Math.min(b,x));
 function track(c,mid){ // remember the extremes the UP price actually touched (30c check) + short history
@@ -33,8 +35,8 @@ async function pollBook(c){
     if(!isFinite(bb)||!isFinite(ba))return pollMid(c);
     const mid=(bb+ba)/2,dm=1-mid,upBid=dep(u.bids,mid),upAsk=dep(u.asks,mid),dnBid=dep(d.bids,dm),dnAsk=dep(d.asks,dm);
     const up=upBid+dnAsk,dn=upAsk+dnBid;
-    c.spread=ba-bb;c.sent={imb:up+dn?(up-dn)/(up+dn):0,depth:up+dn};track(c,mid);
-  }catch{}
+    c.spread=ba-bb;c.sent={imb:up+dn?(up-dn)/(up+dn):0,depth:up+dn};track(c,mid);c.bookT=Date.now();
+  }catch(e){fail('book',c,e)}
 }
 // Sentiment score in [-1,1]: + = money/momentum leaning UP. Blends book imbalance with the last ~30s move of the market price.
 export function sentiment(c){
@@ -46,7 +48,7 @@ async function pollMid(c){
   try{
     const r=await(await fetch(`${CLOB}/midpoint?token_id=${c.up}`,{signal:AbortSignal.timeout(3000)})).json();
     if(r?.mid!=null)track(c,+r.mid)
-  }catch{}
+  }catch(e){fail('mid',c,e)}
 }
 async function settleFromGamma(c){
   try{
@@ -54,7 +56,7 @@ async function settleFromGamma(c){
     const m=j?.[0]?.markets?.[0];if(!m)return null;
     const outs=pj(m.outcomes),pr=pj(m.outcomePrices).map(Number),i=pr.findIndex(p=>p>=.99);
     return i<0?null:(/up/i.test(outs[i])?'UP':'DOWN');
-  }catch{return null}
+  }catch(e){fail('settle',c,e);return null}
 }
 export {settleFromGamma};
 

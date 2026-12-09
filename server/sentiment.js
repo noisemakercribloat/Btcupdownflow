@@ -3,7 +3,7 @@
 // Forecasts are scored against what actually happened, so the layer has to earn its place.
 import fs from 'node:fs';import path from 'node:path';
 const DIR=process.env.DATA_DIR||new URL('../data',import.meta.url).pathname;fs.mkdirSync(DIR,{recursive:true});
-const F=path.join(DIR,'sentiment.json'),SAMPLE_MS=30e3,FC_MS=210e3;
+const F=path.join(DIR,'sentiment.json'),SAMPLE_MS=30e3,FC_MS=240e3;
 let D={samples:[],pending:[],results:[],fc:{}};
 try{D=JSON.parse(fs.readFileSync(F));D.samples=(D.samples||[]).filter(x=>Date.now()-x.t<6*3600e3)}catch{}
 const save=()=>{try{fs.writeFileSync(F+'.tmp',JSON.stringify(D));fs.renameSync(F+'.tmp',F)}catch{}};
@@ -34,8 +34,9 @@ function regress(lag){
   if(process.env.SENT_NOREG)return null;
   const s=D.samples.map(x=>x.s),b=D.samples.map(x=>x.btc),n=s.length,rows=[];
   for(let i=10;i+lag<n;i++)rows.push({x:feats(s,b,i),y:mean(s.slice(i+1,i+1+lag)),fast:ew(s,i,10,.3)});
-  if(rows.length<80)return null;
-  const cut=Math.floor(rows.length*.75),tr=rows.slice(0,cut),va=rows.slice(cut),mu=mean(tr.map(r=>r.y)),fit=ridge(tr.map(r=>r.x),tr.map(r=>r.y));
+  if(rows.length<80+lag)return null;
+  const cut=Math.floor(rows.length*.75),tr=rows.slice(0,cut),va=rows.slice(Math.min(rows.length-1,cut+lag)),  // purge gap: targets overlap `lag` samples ahead
+    mu=mean(tr.map(r=>r.y)),fit=ridge(tr.map(r=>r.x),tr.map(r=>r.y));
   const mae=g=>mean(va.map(r=>Math.abs(g(r)-r.y))),mr=mae(r=>fit(r.x)),mb=Math.min(mae(r=>mu),mae(r=>r.fast));  // best naive baseline
   if(!(mr<.95*mb))return null;                                                      // no proven gain -> don't use it
   const f=ridge(rows.map(r=>r.x),rows.map(r=>r.y));

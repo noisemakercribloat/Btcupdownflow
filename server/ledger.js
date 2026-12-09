@@ -1,4 +1,6 @@
-// Prediction ledger: freezes an early + final prediction per contract, settles it, scores vs market.
+// Prediction ledger: freezes an early + final prediction per contract, records every published signal, settles it,
+// scores accuracy and Brier vs Polymarket's price. Settlements carry provenance: 'polymarket' (authoritative) or
+// 'PROXY' (Binance candle fallback) - proxy results are kept but excluded from the performance statistics.
 import fs from 'node:fs';
 import path from 'node:path';
 // On Railway, mount a volume and set DATA_DIR to its mount path (e.g. /data) so the ledger survives deploys.
@@ -6,30 +8,60 @@ const DIR=process.env.DATA_DIR||new URL('../data',import.meta.url).pathname;fs.m
 const F=path.join(DIR,'ledger.json');
 let L={};try{L=JSON.parse(fs.readFileSync(F))}catch{}
 const save=()=>{fs.writeFileSync(F+'.tmp',JSON.stringify(L));fs.renameSync(F+'.tmp',F)};
+const entry=c=>L[c.slug]||(L[c.slug]={slug:c.slug,h:c.h,start:c.start,end:c.end,ref:c.ref});
 export function record(c,p){
   if(p.pUp==null||c.ref==null)return;
-  const e=L[c.slug]||(L[c.slug]={slug:c.slug,h:c.h,start:c.start,end:c.end,ref:c.ref});
-  const snap={t:Date.now(),secLeft:p.secLeft,pUp:p.pUp,pick:p.pick,state:p.state,marketUp:p.marketUp,w:p.w?{adj:{up:p.w.upLiq,dn:p.w.downLiq,both:p.w.both},base:{up:p.w.base.upLiq,dn:p.w.base.downLiq,both:p.w.base.both}}:null};
+  const e=entry(c);
+  const snap={t:Date.now(),secLeft:p.secLeft,pUp:p.pUp,pick:p.pick,state:p.state,marketUp:p.marketUp,
+    pRaw:p.pRaw??null,pFused:p.pFused??null,engines:p.engines??null,modelVersion:p.modelVersion??null,
+    w:p.w?{adj:{up:p.w.upLiq,dn:p.w.downLiq,both:p.w.both},base:{up:p.w.base.upLiq,dn:p.w.base.downLiq,both:p.w.base.both}}:null};
   if(!e.early&&p.state!=='PRE-MARKET'){e.early=snap;save()}
   if(p.secLeft>=20&&p.secLeft<=90&&!e.late){e.late=snap;save()}      // checkpoint ~1 min before expiry
 }
-export function settleDue(c,outcome,now=Date.now()){
+// Frozen audit record of each published signal (deduped by signal id).
+export function recordSignal(c,s){
+  if(!c||!s||c.ref==null)return false;
+  const e=entry(c),a=e.signals||(e.signals=[]);
+  if(a.some(x=>x.id===s.id))return false;
+  a.push({id:s.id,t:s.publishedAt,state:s.state,direction:s.direction,pUp:s.probabilityUp,confidence:s.confidence,reasons:s.risk.reasons,
+    modelVersion:s.modelVersion,calibrationVersion:s.calibrationVersion,engines:s.engines,referenceSource:s.referenceSource});
+  if(a.length>20)a.shift();save();return true;
+}
+export function settleDue(c,outcome,now=Date.now(),source='polymarket'){
   const e=L[c.slug];if(!e||e.outcome||now<c.end*1000+20000)return false;
-  e.outcome=outcome;e.settledAt=now;save();return true;
+  e.outcome=outcome;e.source=source==='polymarket'?'polymarket':'PROXY';e.settledAt=now;save();return true;
 }
 export const pending=()=>Object.values(L).filter(e=>!e.outcome);
+const auth=e=>e.outcome&&e.source!=='PROXY';
 export function stats(){
   const out={};
   for(const h of[5,15])for(const k of['early','late']){
-    const r=Object.values(L).filter(e=>e.h===h&&e.outcome&&e[k]);
+    const r=Object.values(L).filter(e=>e.h===h&&auth(e)&&e[k]);
     const y=e=>e.outcome==='UP'?1:0,n=r.length,sig=r.filter(e=>e[k].state==='SIGNAL'),mk=r.filter(e=>e[k].marketUp!=null);
     out[`${h}m_${k}`]={n,accuracy:n?r.filter(e=>e[k].pick===e.outcome).length/n:null,
       brierModel:n?r.reduce((s,e)=>s+(e[k].pUp-y(e))**2,0)/n:null,
       brierMarket:mk.length?mk.reduce((s,e)=>s+(e[k].marketUp-y(e))**2,0)/mk.length:null,
-      signals:sig.length,signalAccuracy:sig.length?sig.filter(e=>e[k].pick===e.outcome).length/sig.length:null};
+      signals:sig.length,signalAccuracy:sig.length?sig.filter(e=>e[k].pick===e.outcome).length/sig.length:null,
+      coverage:n?sig.length/n:null,noSignalRate:n?1-sig.length/n:null};
   }
   return out;
 }
+export const proxyExcluded=()=>Object.values(L).filter(e=>e.outcome&&e.source==='PROXY').length;
+// Performance of what was actually PUBLISHED (the last signal published for each settled contract).
+export function publishedStats(){
+  const out={};
+  for(const h of[5,15]){
+    const r=Object.values(L).filter(e=>e.h===h&&auth(e)&&e.signals?.length).map(e=>({e,s:e.signals.at(-1)}));
+    const fav=r.filter(x=>x.s.state==='FAVORABLE'),n=r.length;
+    out[h+'m']={n,enter:fav.length,coverage:n?fav.length/n:null,
+      enterAccuracy:fav.length?fav.filter(x=>x.s.direction===x.e.outcome).length/fav.length:null,
+      avoidRate:n?r.filter(x=>x.s.state==='NO_SIGNAL').length/n:null};
+  }
+  return out;
+}
+// Raw fused probabilities vs outcomes, for calibration.
+export const calibrationPairs=h=>Object.values(L).filter(e=>e.h===h&&auth(e)&&e.early?.pRaw!=null)
+  .map(e=>({p:e.early.pRaw,y:e.outcome==='UP'?1:0,start:e.start,end:e.end}));
 export const recent=(n=40)=>Object.values(L).filter(e=>e.outcome).sort((a,b)=>b.end-a.end).slice(0,n);
 
 // Did the sentiment-adjusted 30c-touch forecast beat the chart-only one? (lower Brier = better)

@@ -1,4 +1,4 @@
-# BTC Up/Down Predictor (milestone 1)
+# BTC FLOW (BTC Up/Down Predictor)
 Node backend (no dependencies, Node 18+) + dashboard. `npm start`, open http://localhost:3000. `npm test` checks the model.
 
 | Module | Role |
@@ -14,6 +14,25 @@ Pre-market: upcoming contracts show a near-50/50 estimate; once the window opens
 Resolution (confirmed from live contract rules): Up if Chainlink BTC/USD 60s TWAP at window end >= TWAP at window start. The model uses a Binance proxy for the start TWAP and forecasts the end TWAP (in the last minute, part is already locked in), with a basis-noise floor.
 
 Known gaps (next milestones): the reference is a Binance proxy, not the real Chainlink stream (second-level Binance trades or the Chainlink feed would tighten it); no implied-vol input; 5m and 15m share one model; no backtester beyond the live ledger. Hosting needs a long-running Node host (Railway, Render, Fly), not static Vercel. The previous page is kept as `calm.html`.
+
+
+## BTC FLOW 2.0 (this update)
+`index.html` is now the BTC FLOW screen: two published signals (5 and 15 minutes: **ENTER UP / ENTER DOWN / CAUTION / AVOID**), a shared "Next Update" countdown, BTC/USDT chart (1h/4h/1D/1W), and Confidence / Market Sentiment / Risk Level. The gear opens signal reasons, data health and track record. The old dashboard is `advanced.html`; `calm.html` is unchanged. The frontend only displays decisions made by the backend.
+
+| New module | Role |
+|---|---|
+| `server/tradeflow.js` | Executed buying/selling pressure from Binance aggTrades (10/30/60s buy ratio, CVD, volume acceleration) |
+| `server/fusion.js` | Price, flow and sentiment engines combined in logit space; missing engines are dropped, conflicts flagged |
+| `server/calibration.js` | Platt scaling per horizon, fitted from the ledger, accepted only if it beats raw Brier on later unseen contracts (needs 100+ settled) |
+| `server/risk.js` | Risk governor: stale data, no reference, near-50/50, no edge, wide spread, thin book, engine conflict. All thresholds in one `CFG` (untuned priors) |
+| `server/signal.js` | Signal Lock: published signal changes every 240s, or immediately on stale data / contract rollover / expiry |
+| `server/health.js`, `server/chart.js` | Feed health with structured issues; chart data |
+
+API (old `/api/state` and `/api/ledger` kept): `/api/signals`, `/api/signals/history`, `/api/health`, `/api/engines`, `/api/performance`, `/api/markets`, `/api/models`, `/api/chart?range=1h|4h|1D|1W`.
+
+Fixes from the review: sentiment forecast interval 210s -> 240s; settlement provenance (Binance-candle fallback is labelled `PROXY` and excluded from stats); ledger stats now report coverage and NO SIGNAL rate and score published signals separately; purge gap in the sentiment regression holdout; Polymarket API failures are recorded as structured errors instead of silently swallowed; duplicate signal records rejected; 35 deterministic tests (`npm test`).
+
+Not built yet: real Chainlink reference feed (the reference is still a Binance proxy, shown as `PROXY_REFERENCE`), PostgreSQL (still JSON files), historical backtest/replay engine, candidate-model shadow mode and promotion, Qwen anomaly explanations. Fusion weights and risk thresholds are priors until the ledger has enough settled contracts.
 
 ## Qwen intelligence layer (optional)
 `server/qwen.js` uses any OpenAI-compatible Chat Completions endpoint. Set (values come from your Qwen console; the key is region-specific, so use the matching base URL and the exact model ID):
@@ -41,6 +60,6 @@ It runs off the prediction path: a regime read every 2 min, and a 2-sentence exp
 The AI layer works with any OpenAI-compatible provider (OpenAI: `QWEN_BASE_URL=https://api.openai.com/v1`, `QWEN_MODEL=<model id>`). The three variables are all required.
 
 ## Sentiment layer
-`server/sentiment.js` averages the order-book money lean into one sample per 30s, forecasts the next-5m and next-15m sentiment every ~3.5 min (long-run mean + learned persistence), and scores every forecast against what actually happened (error vs a "stays the same" baseline, plus whether it called BTC's direction). History persists in `DATA_DIR/sentiment.json`. Forecasts feed the 30¢-touch simulation as a drift.
+`server/sentiment.js` averages the order-book money lean into one sample per 30s, forecasts the next-5m and next-15m sentiment every 4 min (long-run mean + learned persistence), and scores every forecast against what actually happened (error vs a "stays the same" baseline, plus whether it called BTC's direction). History persists in `DATA_DIR/sentiment.json`. Forecasts feed the 30¢-touch simulation as a drift.
 
 Forecast method: a ridge regression over fast sentiment, slow (~30 min) sentiment, momentum and BTC's recent return is trained on the app's own history and used only if it beats the best naive baseline on held-out data; otherwise it falls back to mean + persistence. Strength (weak/moderate/strong) is measured against how much sentiment normally swings, so a strong call appears only when sentiment is unusual.

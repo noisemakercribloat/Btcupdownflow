@@ -1,6 +1,6 @@
 // Live BTC data: 1m candles (with taker-buy volume) + order book from Binance (REST poll, no deps).
 const H=['https://api.binance.com','https://data-api.binance.vision'];
-async function jget(p){for(const h of H){try{const r=await fetch(h+p,{signal:AbortSignal.timeout(4000)});if(r.ok)return await r.json()}catch{}}throw new Error('Binance unreachable')}
+export async function jget(p){for(const h of H){try{const r=await fetch(h+p,{signal:AbortSignal.timeout(4000)});if(r.ok)return await r.json()}catch{}}throw new Error('Binance unreachable')}
 export const feed={k:[],px:null,obi:0,t:0,err:null};
 export async function refresh(){
   try{
