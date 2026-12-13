@@ -5,6 +5,7 @@ import * as TF from './tradeflow.js';import * as FU from './fusion.js';import * 
 import * as SG from './signal.js';import * as HEALTH from './health.js';import {chart,RANGES} from './chart.js';
 import * as Q from './quant.js';
 import * as CF from './confluence.js';
+import * as TR from './touch.js';
 const tried=new Map();
 const ROOT=path.resolve(new URL('..',import.meta.url).pathname),state={markets:[],t:0,health:null,analyses:{}};
 const kl=(t)=>feed.k.find(x=>x.t===t*1000);
@@ -59,6 +60,15 @@ async function tick(){
     cv[h+'m']={...v,probability:CF.probability(h,v.score),expectedMovePct:Math.sqrt(QM.garch.avg(h)*h)*100,record:CF.stats(h)};
   }
   state.confluence=cv;
+  const touch={},rho=TR.persistence(QM.closes);
+  for(const c of cs)if(now>=c.start*1000&&now<c.end*1000){
+    const var1m=QM.garch.avg(c.h),p=QM.regime.p,k=QM.kalman;
+    const rec=TR.forecast({c,now,sigmaMkt:I.sigma,var1m,drift:Math.abs(k.strength)>1?k.trend*.5:0,healthy:H.ok,
+      regime:{...QM.regime,label:p.panic>.5?'PANIC':rho>.1?'TRENDING':rho<-.1?'CHOPPY':'MIXED'}});
+    TR.observe(c,now);
+    touch[c.h+'m']={forecast:rec,end:c.end,live:{upAsk:c.upAsk??null,upBid:c.upBid??null,dnAsk:c.dnAsk??null,dnBid:c.dnBid??null,ageMs:c.bookT?now-c.bookT:null},record:TR.stats(c.h)};
+  }
+  TR.close(now);state.touch=touch;
   state.t=now;qwen.maybeRun(state);
   // Settle from Polymarket, retrying for an hour. Only then fall back to the Binance PROXY.
   for(const e of ledger.pending()){
@@ -84,7 +94,7 @@ function signalsView(now=Date.now()){
   const sentiment=lean==null?null:lean>=.15?'Bullish':lean<=-.15?'Bearish':'Neutral';
   const order={Low:0,Moderate:1,High:2},risk=arr.length?arr.reduce((m,s)=>order[s.risk.level]>order[m]?s.risk.level:m,'Low'):null;
   const quant=Object.fromEntries(Object.entries(state.analyses).map(([h,a])=>[h+'m',a.quant]));
-  return{quant,confluence:H.ok?state.confluence:null,now,updatedAt:state.t,nextUpdateAt:sigs['5m']?.expiresAt??null,
+  return{touch:state.touch||{},quant,confluence:H.ok?state.confluence:null,now,updatedAt:state.t,nextUpdateAt:sigs['5m']?.expiresAt??null,
     health:{ok:H.ok,status:H.status,feedAgeMs:H.feedAgeMs},price:state.indicators?.price??null,signals:sigs,
     summary:{confidence:best?best.confidence:null,sentiment,sentimentScore:lean??null,risk}};
 }
@@ -103,6 +113,7 @@ const server=http.createServer(async(q,r)=>{
   if(P==='/api/engines')return json({weights:FU.WEIGHTS,modelVersion:FU.MODEL_VERSION,live:state.analyses,flow:state.indicators?.flow??null,calibration:CAL.models});
   if(P==='/api/performance')return json({stats:ledger.stats(),published:ledger.publishedStats(),proxyExcluded:ledger.proxyExcluded(),touch:ledger.touchStats(),calibration:CAL.models});
   if(P==='/api/markets')return json({markets:state.markets.map(m=>({slug:m.slug,h:m.h,start:m.start,end:m.end,status:m.status,found:m.found,question:m.question,resolutionSource:m.resolutionSource,marketUp:m.marketUp,pUp:m.pUp}))});
+  if(P==='/api/touch')return json({current:state.touch||{},stats:{'5m':TR.stats(5),'15m':TR.stats(15)}});
   if(P==='/api/confluence')return json(state.confluence||{});
   if(P==='/api/quant')return json({live:Object.fromEntries(Object.entries(state.analyses).map(([h,a])=>[h+'m',a.quant])),weights:Q.weights,score:ledger.quantStats(),mode:'shadow'});
   if(P==='/api/models')return json({baseline:{id:'baseline-v1',status:'baseline'},production:{id:FU.MODEL_VERSION,status:'production',note:'Candidate/promotion workflow and backtesting are not implemented yet.'}});

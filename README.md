@@ -69,3 +69,6 @@ Forecast method: a ridge regression over fast sentiment, slow (~30 min) sentimen
 
 ## Confluence and signal timing
 The 240s Signal Lock is gone: ENTER needs 10s of agreement, is withdrawn after 6s. `server/confluence.js` scores BTC direction for 5m/15m (`/api/confluence`), recorded in `confluence.json`.
+
+## Touch risk (main screen)
+`server/touch.js`: one frozen forecast per window of ONE side vs BOTH sides reaching 30c. Records in `touch.json`, scores at `/api/touch`.

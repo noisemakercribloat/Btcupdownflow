@@ -35,7 +35,8 @@ async function pollBook(c){
     if(!isFinite(bb)||!isFinite(ba))return pollMid(c);
     const mid=(bb+ba)/2,dm=1-mid,upBid=dep(u.bids,mid),upAsk=dep(u.asks,mid),dnBid=dep(d.bids,dm),dnAsk=dep(d.asks,dm);
     const up=upBid+dnAsk,dn=upAsk+dnBid;
-    c.spread=ba-bb;c.sent={imb:up+dn?(up-dn)/(up+dn):0,depth:up+dn};track(c,mid);c.bookT=Date.now();
+    c.spread=ba-bb;c.upBid=bb;c.upAsk=ba;
+    c.dnBid=Math.max(0,...d.bids.map(x=>+x.price));c.dnAsk=Math.min(1,...d.asks.map(x=>+x.price));c.sent={imb:up+dn?(up-dn)/(up+dn):0,depth:up+dn};track(c,mid);c.bookT=Date.now();
   }catch(e){fail('book',c,e)}
 }
 // Sentiment score in [-1,1]: + = money/momentum leaning UP. Blends book imbalance with the last ~30s move of the market price.

@@ -42,6 +42,7 @@ h1{margin:0;font-size:34px;letter-spacing:-.5px;font-weight:800}h1 b{color:var(-
 .sig .pct{font-size:42px;font-weight:700;color:#aeb2c6;line-height:1.1;display:flex;align-items:baseline;gap:10px}
 .sig .pct small{font-size:15px;font-weight:600;color:var(--mut);letter-spacing:.4px}
 .next{text-align:center;padding-left:10px}.next .k{font-size:22px;color:#b9c0d4;font-weight:500}.next .t{font-size:56px;font-weight:800;line-height:1.1;font-variant-numeric:tabular-nums}.next .m{font-size:18px;color:#a7b0c8}
+.banner[hidden]{display:none}.cfg .why{font-size:12px;color:var(--mut)}
 /* confluence */
 .cfh{font-size:18px;margin:22px 0 10px}.cfh small{font-size:12px;color:var(--mut);font-weight:500}
 .cfg{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}.cfg .card{padding:16px 18px;font-size:13px;line-height:1.7}.cfg .v{font-size:28px;font-weight:800}
@@ -96,7 +97,8 @@ h1{margin:0;font-size:34px;letter-spacing:-.5px;font-weight:800}h1 b{color:var(-
   <button class="gear" id="gear" aria-label="Settings"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h0a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5h0a1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v0a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button></div>
 </header>
 
-<section class="banner" id="banner">
+<section class="cfg" id="tc"></section>
+<section class="banner" id="banner" hidden>
  <div class="sig avoid" id="s5"></div><div class="vline"></div>
  <div class="sig avoid" id="s15"></div><div class="vline second"></div>
  <div class="next"><div class="k">5m window ends</div><div class="t" id="nt">--:--</div><div class="m" id="nm">&nbsp;</div></div>
@@ -157,8 +159,18 @@ function renderCF(){
   return`<div class="card"><div class="mut">Next ${k}</div><div class="v ${col}">${v.signal}</div>Score ${v.score>0?'+':''}${v.score} · confidence ${v.confidence}${v.blocked?' · '+esc(v.blocked.replace(/_/g,' ').toLowerCase()):''}<br>
   ${Object.entries(v.categories).map(([n,x])=>`${n} ${x>.15?'▲':x<-.15?'▼':'•'}`).join(' · ')}<br><span class="mut">Probability ${v.probability==null?'not enough history':pc(v.probability)} · typical move ±${v.expectedMovePct.toFixed(2)}%<br>Past accuracy ${pc(v.record.accuracy)} on ${v.record.signals} signals</span></div>`}).join('');
 }
+function renderTC(){
+ const c=x=>x==null?'–':Math.round(x*100)+'¢',mmss=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
+ $('tc').innerHTML=['5m','15m'].map(k=>{const t=S.touch?.[k];if(!t)return`<div class="card">${k}: waiting for data</div>`;
+  const f=t.forecast,p=f?.p,col=f?.decision==='ONE-SIDED'?'var(--g)':f?.decision==='DOUBLE-TOUCH RISK'?'var(--r)':'var(--am)';
+  const left=Math.max(0,Math.round(t.end-(Date.now()+offset)/1000)),l=t.live,stale=l.ageMs==null||l.ageMs>8000;
+  return`<div class="card" style="border-color:${col}"><div class="mut">${k} window · ends in ${mmss(left)}</div><div class="v" style="color:${col}">${f?f.decision:'READING…'}</div>
+  ${p?`Only one side hits 30¢: <b>${pc(p.up+p.dn)}</b><br>Both hit 30¢: <b>${pc(p.both)}</b><br>Neither: ${pc(p.none)}<br>Vulnerable side: <b>${f.vulnerable}</b> · first touch about ${f.touchSec==null?'–':mmss(f.touchSec)} in<br><span class="why">Frozen ${new Date(f.t).toLocaleTimeString()} · confidence ${f.confidence} (${f.similar} similar past windows)</span>`:`<span class="why">${esc(f?.why||'')}</span>`}
+  <br>Live UP ${c(l.upAsk)} · DOWN ${c(l.dnAsk)}<br><span class="why">${f?.touch?.up?'UP has hit 30¢. ':''}${f?.touch?.dn?'DOWN has hit 30¢. ':''}${stale?'Price data is stale':'Price data OK'} · false-safe rate ${pc(t.record.falseSafe)} on ${t.record.oneSidedCalls} calls</span></div>`}).join('');
+}
 function render(){
  if(!S)return;
+ renderTC();
  renderCF();
  const a=sigHTML(5,S.signals['5m']),b=sigHTML(15,S.signals['15m']);
  $('s5').className='sig '+a.cls;$('s5').innerHTML=a.html;$('s15').className='sig '+b.cls;$('s15').innerHTML=b.html;

@@ -108,4 +108,15 @@ t('confluence: agreement scores, disagreement blocks',()=>{
   assert.equal(CF.score(5,{trend:.8,momentum:.8,flow:-.8,kalman:-.8}).signal,'NO SIGNAL');
 });
 t('confluence: no probability without history',()=>assert.equal(CF.probability(5,50,[]),null));
+const TR=await import('./touch.js');
+const reg={probs:[0,1,0],vars:[1,1,1],A:[[1,0,0],[0,1,0],[0,0,1]]};
+const sm=(vol,seed)=>TR.simulate({mid:.5,secLeft:300,sigmaMkt:6e-4,var1m:(6e-4*vol)**2,regime:reg,spread:0,rand:Q.rng(seed)}).p;
+t('touch: four outcomes sum to 1, calmer than the market expects means fewer double touches',()=>{const a=sm(.6,2),b=sm(1.6,2);assert(Math.abs(a.up+a.dn+a.both+a.none-1)<1e-9);assert(a.both<b.both)});
+t('touch: forecast is frozen and a double touch is recorded',()=>{
+  const c={slug:'t1',h:5,start:1000,end:1300,midUp:.5,spread:.02,upBid:.49,dnBid:.49,upAsk:.51,dnAsk:.51,bookT:1001e3};
+  const a={c,now:1001e3,sigmaMkt:6e-4,var1m:3.6e-7,regime:reg,drift:0,healthy:true},f=TR.forecast(a);
+  assert.strictEqual(TR.forecast({...a,var1m:1}),f);
+  for(let i=1;i<=60;i++){c.bookT=1001e3+i*3e3;c.upBid=i<30?.29:.7;c.dnBid=i<30?.7:.29;TR.observe(c,c.bookT)}
+  TR.close(1301e3);assert.equal(f.out,'both');
+});
 console.log(`\n${n} tests passed`);
