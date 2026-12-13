@@ -3,6 +3,9 @@ import {feed,refresh} from './data.js';import {scan,settleFromGamma,sentiment,er
 import {indicators,predict,whipsaw} from './model.js';import * as ledger from './ledger.js';import * as qwen from './qwen.js';import * as SM from './sentiment.js';
 import * as TF from './tradeflow.js';import * as FU from './fusion.js';import * as CAL from './calibration.js';import * as RISK from './risk.js';
 import * as SG from './signal.js';import * as HEALTH from './health.js';import {chart,RANGES} from './chart.js';
+import * as Q from './quant.js';
+import * as CF from './confluence.js';
+const tried=new Map();
 const ROOT=path.resolve(new URL('..',import.meta.url).pathname),state={markets:[],t:0,health:null,analyses:{}};
 const kl=(t)=>feed.k.find(x=>x.t===t*1000);
 const clamp=(x,a=-1,b=1)=>Math.max(a,Math.min(b,x));
@@ -14,7 +17,8 @@ async function tick(){
   const H=HEALTH.check({feed,flow:TF.flow,errs:pmErrs,now});state.health=H;
   if(!H.ok){SG.step(now,{},false);return}   // critical feed problem: published signals drop to NO_SIGNAL immediately
   const I=indicators(feed),V=SM.view(now),flowM=TF.metrics(now);
-  if(now-lastCal>600e3){lastCal=now;for(const h of[5,15])CAL.train(h,ledger.calibrationPairs(h))}
+  if(now-lastCal>600e3){lastCal=now;for(const h of[5,15]){CAL.train(h,ledger.calibrationPairs(h));Q.train(h,ledger.quantRows(h))}}
+  const QM=Q.models(feed);
   const analyses={};
   state.markets=cs.filter(c=>c.start*1000>now-c.h*60e3&&c.start*1000<now+2*c.h*60e3).map(c=>{
     const live=now>=c.start*1000&&now<c.end*1000;
@@ -34,25 +38,35 @@ async function tick(){
       A={slug:c.slug,h:c.h,end:c.end,secLeft,pUp:pCal,pRaw:F.pUp,engines:Object.fromEntries(Object.entries(F.engines).filter(([,v])=>v!=null).map(([k,v])=>[k,+v.toFixed(4)])),
         agreement:F.agreement,conflict:F.conflict,risk:R,calibrationVersion:cal.version,modelVersion:FU.MODEL_VERSION,flowUsedTrades:fl.usedTrades};
       analyses[c.h]=A;
-      ledger.record(c,{...p,w,pRaw:A.pRaw,pFused:pCal,engines:A.engines,modelVersion:A.modelVersion});
+      const q=c.ref==null||secLeft<5?null:Q.analyse({m:QM,h:c.h,price:I.px,ref:c.ref,secLeft,candleOpen:kl(c.end-60)?.o,flow:fl.score,sentiment:fc?.f});
+      A.quant=q;
+      ledger.record(c,{...p,w,pRaw:A.pRaw,pFused:pCal,q,engines:A.engines,modelVersion:A.modelVersion});
     }
     return{slug:c.slug,h:c.h,start:c.start,end:c.end,status:live?'LIVE':'UPCOMING',found:c.found,question:c.question,
       resolutionSource:c.resolutionSource,rules:c.rules,w,sent,smooth:V.now,gap:mkt!=null&&p.pUp!=null?p.pUp-mkt:null,fused:A,...p};
   }).sort((a,b)=>a.start-b.start||a.h-b.h);
   state.analyses=analyses;
-  // Published signals: refreshed every 240s (or immediately on rollover / invalidation) and frozen into the ledger.
+  // Published signals: change only when checks hold (or at once on rollover / stale data) and are frozen into the ledger.
   for(const s of SG.step(now,analyses,true)){const c=cs.find(x=>x.slug===s.slug);if(c)ledger.recordSignal(c,s)}
   state.indicators={price:I.px,rsi:I.rsi,macd:I.macd,ema9:I.ema9,ema21:I.ema21,vwap:I.vwap,volDelta:I.volDelta,obi:I.obi,sigma1m:I.sigma,regime:I.regime,
     flow:flowM?{score:flowM.score,abr30:flowM.w30.abr,abr60:flowM.w60.abr,cvd30:flowM.w30.cvd,volAccel:flowM.volAccel,tradesPerSec:flowM.tradesPerSec,coverageSec:flowM.coverageSec}:null};
   const ls=state.markets.filter(m=>m.status==='LIVE'&&m.sent);
   SM.feed(ls.length?ls.reduce((t,m)=>t+m.sent.score,0)/ls.length:null,I.px,now);state.sentiment=SM.view(now);
+  const cv={},K=feed.k;
+  for(const h of[5,15]){
+    const v=CF.score(h,CF.categories({K,px:I.px,I,flow:flowM?.score,kalman:QM.kalman.strength}),{panic:QM.regime.p.panic,stale:now-feed.t>15000});
+    CF.track(h,v,I.px,now,Math.sign(I.px-K.at(-1-h).c));
+    cv[h+'m']={...v,probability:CF.probability(h,v.score),expectedMovePct:Math.sqrt(QM.garch.avg(h)*h)*100,record:CF.stats(h)};
+  }
+  state.confluence=cv;
   state.t=now;qwen.maybeRun(state);
-  // Settle finished contracts: prefer Polymarket's own result; the Binance candle fallback is labelled PROXY and excluded from stats.
-  for(const c of cs)if(c.end*1000<now-20000){
-    const e=ledger.pending().find(x=>x.slug===c.slug);if(!e)continue;
-    let o=await settleFromGamma(c),src='polymarket';
-    if(!o){const a=kl(c.start),b=kl(c.end-60);if(a&&b){o=b.c>=a.o?'UP':'DOWN';src='PROXY'}}
-    if(o){e.touch={up:(c.minUp??1)<=.30,dn:(c.maxUp??0)>=.70};ledger.settleDue(c,o,now,src)}
+  // Settle from Polymarket, retrying for an hour. Only then fall back to the Binance PROXY.
+  for(const e of ledger.pending()){
+    const age=now-e.end*1000;if(age<20000||age>864e5||now-(tried.get(e.slug)||0)<15000)continue;
+    tried.set(e.slug,now);
+    let o=await settleFromGamma(e),src='polymarket';
+    if(!o&&age>36e5){const x=kl(e.start),y=kl(e.end-60);if(x&&y){o=y.c>=x.o?'UP':'DOWN';src='PROXY'}}
+    if(o){const c=cs.find(v=>v.slug===e.slug);if(c)e.touch={up:(c.minUp??1)<=.30,dn:(c.maxUp??0)>=.70};ledger.settleDue(e,o,now,src);tried.delete(e.slug)}
   }
 }
 setInterval(()=>tick().catch(e=>{state.tickError=e.message}),2000);tick().catch(e=>{state.tickError=e.message});
@@ -69,7 +83,8 @@ function signalsView(now=Date.now()){
   const sc=state.sentiment?.now,fl=state.indicators?.flow?.score,lean=sc!=null?sc:fl;
   const sentiment=lean==null?null:lean>=.15?'Bullish':lean<=-.15?'Bearish':'Neutral';
   const order={Low:0,Moderate:1,High:2},risk=arr.length?arr.reduce((m,s)=>order[s.risk.level]>order[m]?s.risk.level:m,'Low'):null;
-  return{now,updatedAt:state.t,nextUpdateAt:SG.getNextCycleAt(),intervalSeconds:SG.INTERVAL_MS/1000,
+  const quant=Object.fromEntries(Object.entries(state.analyses).map(([h,a])=>[h+'m',a.quant]));
+  return{quant,confluence:H.ok?state.confluence:null,now,updatedAt:state.t,nextUpdateAt:sigs['5m']?.expiresAt??null,
     health:{ok:H.ok,status:H.status,feedAgeMs:H.feedAgeMs},price:state.indicators?.price??null,signals:sigs,
     summary:{confidence:best?best.confidence:null,sentiment,sentimentScore:lean??null,risk}};
 }
@@ -88,6 +103,8 @@ const server=http.createServer(async(q,r)=>{
   if(P==='/api/engines')return json({weights:FU.WEIGHTS,modelVersion:FU.MODEL_VERSION,live:state.analyses,flow:state.indicators?.flow??null,calibration:CAL.models});
   if(P==='/api/performance')return json({stats:ledger.stats(),published:ledger.publishedStats(),proxyExcluded:ledger.proxyExcluded(),touch:ledger.touchStats(),calibration:CAL.models});
   if(P==='/api/markets')return json({markets:state.markets.map(m=>({slug:m.slug,h:m.h,start:m.start,end:m.end,status:m.status,found:m.found,question:m.question,resolutionSource:m.resolutionSource,marketUp:m.marketUp,pUp:m.pUp}))});
+  if(P==='/api/confluence')return json(state.confluence||{});
+  if(P==='/api/quant')return json({live:Object.fromEntries(Object.entries(state.analyses).map(([h,a])=>[h+'m',a.quant])),weights:Q.weights,score:ledger.quantStats(),mode:'shadow'});
   if(P==='/api/models')return json({baseline:{id:'baseline-v1',status:'baseline'},production:{id:FU.MODEL_VERSION,status:'production',note:'Candidate/promotion workflow and backtesting are not implemented yet.'}});
   if(P==='/api/chart'){const c=await chart(u.searchParams.get('range')||'1h');return c?json(c):json({error:'range must be one of '+Object.keys(RANGES).join(', ')},400)}
   const f=path.join(ROOT,P==='/'?'index.html':P);

@@ -69,24 +69,16 @@ t('Chainlink unavailable is stated, not hidden',()=>assert(HE.check({feed:feedOk
 
 // ---- signal manager ----
 const A=(slug,pUp,end)=>({slug,h:5,end,pUp,engines:{price:pUp},modelVersion:'fusion-v1',risk:RISK.evaluate({...ok,fused:{pUp,agreement:1,conflict:false},marketUp:pUp>.5?.55:.45})});
-t('four-minute refresh and signal lock',()=>{
-  SG.reset();const T=1e9,end=T/1000+280;
-  const a=SG.step(T,{5:A('c1',.8,end)},true,[5]);assert.equal(a.length,1);assert.equal(SG.current[5].action,'ENTER');
-  assert.equal(SG.step(T+30e3,{5:A('c1',.3,end)},true,[5]).length,0);            // market flips, published signal stays locked
-  assert.equal(SG.current[5].direction,'UP');
-  assert.equal(SG.step(T+239e3,{5:A('c1',.3,end)},true,[5]).length,0);
-  const b=SG.step(T+240e3,{5:A('c1',.3,end)},true,[5]);assert.equal(b.length,1);  // new assessment exactly at 240s
-  assert.equal(SG.current[5].direction,'DOWN');
+t('ENTER needs to hold before it shows, and is withdrawn quickly',()=>{
+  SG.reset();const T=1e9,end=T/1000+280,go=(ms,p)=>SG.step(T+ms,{5:A('c1',p,end)},true,[5]);
+  go(0,.8);assert.equal(SG.current[5].action,'AVOID');go(2e3,.8);go(11e3,.8);assert.equal(SG.current[5].action,'AVOID');
+  go(12e3,.8);assert.equal(SG.current[5].action,'ENTER');
+  go(20e3,.52);assert.equal(SG.current[5].action,'ENTER');go(27e3,.52);assert.equal(SG.current[5].action,'AVOID');
 });
-t('stale data invalidates immediately and recovers',()=>{
-  SG.reset();const T=1e9,end=T/1000+280;SG.step(T,{5:A('c1',.8,end)},true,[5]);
-  SG.step(T+5e3,{},false,[5]);assert.equal(SG.current[5].state,'NO_SIGNAL');assert(SG.current[5].risk.reasons.includes('DATA_STALE'));
-  SG.step(T+8e3,{5:A('c1',.8,end)},true,[5]);assert.equal(SG.current[5].state,'FAVORABLE');
-});
-t('contract rollover and expiry publish a fresh signal',()=>{
-  SG.reset();const T=1e9;SG.step(T,{5:A('c1',.8,T/1000+100)},true,[5]);
-  const r=SG.step(T+10e3,{5:A('c2',.2,T/1000+400)},true,[5]);assert.equal(r.length,1);assert.equal(SG.current[5].slug,'c2');
-  const e=SG.step(T+500e3,{},true,[5]);assert.equal(SG.current[5].state,'NO_SIGNAL');assert(SG.current[5].risk.reasons.includes('NO_CONTRACT'));
+t('stale data and rollover act immediately',()=>{
+  SG.reset();const T=1e9;SG.step(T,{5:A('c1',.52,T/1000+100)},true,[5]);
+  SG.step(T+1e3,{},false,[5]);assert(SG.current[5].risk.reasons.includes('DATA_STALE'));
+  SG.step(T+2e3,{5:A('c2',.2,T/1000+400)},true,[5]);assert.equal(SG.current[5].slug,'c2');
 });
 t('signal never overstates: NO_SIGNAL has no direction',()=>{SG.reset();SG.step(1e9,{5:A('c1',.52,1e6+300)},true,[5]);assert.equal(SG.current[5].direction,null)});
 
@@ -103,4 +95,17 @@ t('settlement is not double-applied and proxy is excluded from stats',()=>{
   const c2={...c,slug:'btc-updown-5m-1300',start:1300,end:1600};LG.record(c2,{pUp:.7,pick:'UP',state:'SIGNAL',secLeft:200,marketUp:.6});
   LG.settleDue(c2,'UP',1600e3+30e3,'polymarket');const s=LG.stats()['5m_early'];assert.equal(s.n,1);assert.equal(s.accuracy,1);assert.equal(s.coverage,1);
 });
+const Q=await import('./quant.js');
+const g=Q.rng(3),px=[90000];for(let i=0;i<239;i++)px.push(px.at(-1)*Math.exp((g()-.5)*.002));
+const m=Q.models({k:px.map((c,i)=>({t:i,c})),px:px.at(-1)});
+t('GARCH and HMM outputs are sane',()=>{assert(m.garch.alpha+m.garch.beta<1&&m.garch.avg(5)>0);assert(Math.abs(m.regime.probs.reduce((a,b)=>a+b)-1)<1e-6)});
+t('Kalman follows a steady uptrend',()=>assert(Q.kalman(Array.from({length:60},(_,i)=>100*1.001**i)).trend>0));
+t('Monte Carlo favours the side price is on',()=>{const run=ref=>Q.monteCarlo({price:90000,ref,secLeft:120,var1m:4e-7,regime:m.regime,rand:Q.rng(1)}).pUp;assert(run(89900)>.8&&run(90100)<.2&&Math.abs(run(90000)-.5)<.06)});
+t('Bayes stays at the prior without data and learns with it',()=>{assert.deepEqual(Q.train(5,[]),Q.PRIOR);const x=Q.features(.5,1,0,0);assert(Q.train(5,Array(500).fill({x,y:1}))[2]>Q.PRIOR[2])});
+const CF=await import('./confluence.js');
+t('confluence: agreement scores, disagreement blocks',()=>{
+  assert.equal(CF.score(5,{trend:.8,momentum:.8,flow:.8,kalman:.8}).signal,'STRONG UP');
+  assert.equal(CF.score(5,{trend:.8,momentum:.8,flow:-.8,kalman:-.8}).signal,'NO SIGNAL');
+});
+t('confluence: no probability without history',()=>assert.equal(CF.probability(5,50,[]),null));
 console.log(`\n${n} tests passed`);

@@ -42,6 +42,9 @@ h1{margin:0;font-size:34px;letter-spacing:-.5px;font-weight:800}h1 b{color:var(-
 .sig .pct{font-size:42px;font-weight:700;color:#aeb2c6;line-height:1.1;display:flex;align-items:baseline;gap:10px}
 .sig .pct small{font-size:15px;font-weight:600;color:var(--mut);letter-spacing:.4px}
 .next{text-align:center;padding-left:10px}.next .k{font-size:22px;color:#b9c0d4;font-weight:500}.next .t{font-size:56px;font-weight:800;line-height:1.1;font-variant-numeric:tabular-nums}.next .m{font-size:18px;color:#a7b0c8}
+/* confluence */
+.cfh{font-size:18px;margin:22px 0 10px}.cfh small{font-size:12px;color:var(--mut);font-weight:500}
+.cfg{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}.cfg .card{padding:16px 18px;font-size:13px;line-height:1.7}.cfg .v{font-size:28px;font-weight:800}
 /* chart */
 .card{background:linear-gradient(180deg,#0b1020,#090d19);border:1px solid var(--line);border-radius:24px}
 .chart{margin-top:26px;padding:16px 0 0;overflow:hidden}
@@ -96,8 +99,11 @@ h1{margin:0;font-size:34px;letter-spacing:-.5px;font-weight:800}h1 b{color:var(-
 <section class="banner" id="banner">
  <div class="sig avoid" id="s5"></div><div class="vline"></div>
  <div class="sig avoid" id="s15"></div><div class="vline second"></div>
- <div class="next"><div class="k">Next Update</div><div class="t" id="nt">--:--</div><div class="m" id="nm">&nbsp;</div></div>
+ <div class="next"><div class="k">5m window ends</div><div class="t" id="nt">--:--</div><div class="m" id="nm">&nbsp;</div></div>
 </section>
+
+<h2 class="cfh">BTC direction <small>separate from the Polymarket signals above</small></h2>
+<section class="cfg" id="cf"></section>
 
 <section class="card chart">
  <div class="ch-h">
@@ -131,7 +137,7 @@ h1{margin:0;font-size:34px;letter-spacing:-.5px;font-weight:800}h1 b{color:var(-
 const $=id=>document.getElementById(id),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const pc=x=>x==null?'–':Math.round(x*100)+'%',usd=x=>x==null?'–':x.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 const ARROW={up:'<svg viewBox="0 0 48 48"><path d="M24 40V10M10 22 24 8l14 14"/></svg>',dn:'<svg viewBox="0 0 48 48"><path d="M24 8v30M10 26l14 14 14-14"/></svg>'};
-const REASON={DATA_STALE:'Market data is stale or the feed is down',NO_REFERENCE:'Reference price not set yet',NO_PREDICTION:'No prediction available',NO_CONTRACT:'No live contract for this window',EXPIRED:'Contract expired, waiting for the next one',
+const REASON={DATA_STALE:'Market data is stale or the feed is down',NO_REFERENCE:'Reference price not set yet',NO_PREDICTION:'No prediction available',NO_CONTRACT:'No live contract for this window',CONFIRMING:'Waiting 10s to confirm',EXPIRED:'Contract expired, waiting for the next one',
  TOO_CLOSE_TO_EXPIRY:'Too close to expiry',LOW_PROBABILITY:'Probability too close to 50/50',NO_EDGE:'No meaningful edge vs the Polymarket price',MARKET_DISAGREES:'Model disagrees with the market direction',
  WIDE_SPREAD:'Polymarket spread is wide',LOW_LIQUIDITY:'Thin order book',ENGINE_CONFLICT:'Engines disagree with each other',UNCALIBRATED:'Not enough settled history to calibrate yet',PROXY_REFERENCE:'Reference is a Binance proxy, not Chainlink'};
 let S=null,offset=0,range='1h',CH=null;
@@ -145,8 +151,15 @@ function sigHTML(h,s){
  }
  return {cls,html:`<div class="ico">${ic}</div><div><div class="lbl">${h} MINUTES</div><div class="word">${word}</div><div class="pct">${pc(p)}${lean?`<small>${lean}</small>`:''}</div></div>`};
 }
+function renderCF(){
+ $('cf').innerHTML=['5m','15m'].map(k=>{const v=S.confluence?.[k];if(!v)return`<div class="card">Next ${k}: waiting for data</div>`;
+  const col=/UP/.test(v.signal)?'up':/DOWN/.test(v.signal)?'dn':'';
+  return`<div class="card"><div class="mut">Next ${k}</div><div class="v ${col}">${v.signal}</div>Score ${v.score>0?'+':''}${v.score} · confidence ${v.confidence}${v.blocked?' · '+esc(v.blocked.replace(/_/g,' ').toLowerCase()):''}<br>
+  ${Object.entries(v.categories).map(([n,x])=>`${n} ${x>.15?'▲':x<-.15?'▼':'•'}`).join(' · ')}<br><span class="mut">Probability ${v.probability==null?'not enough history':pc(v.probability)} · typical move ±${v.expectedMovePct.toFixed(2)}%<br>Past accuracy ${pc(v.record.accuracy)} on ${v.record.signals} signals</span></div>`}).join('');
+}
 function render(){
  if(!S)return;
+ renderCF();
  const a=sigHTML(5,S.signals['5m']),b=sigHTML(15,S.signals['15m']);
  $('s5').className='sig '+a.cls;$('s5').innerHTML=a.html;$('s15').className='sig '+b.cls;$('s15').innerHTML=b.html;
  const any=[a.cls,b.cls],tone=any.includes('enter')?'green':any.includes('caution')?'amber':'';
@@ -161,7 +174,7 @@ function tickClock(){
  if(!S||!S.nextUpdateAt){$('nt').textContent='--:--';$('nm').innerHTML='&nbsp;';return}
  const left=Math.max(0,Math.round((S.nextUpdateAt-(Date.now()+offset))/1000));
  $('nt').textContent=String(Math.floor(left/60)).padStart(2,'0')+':'+String(left%60).padStart(2,'0');
- $('nm').textContent=left<=0?'updating…':'(in '+Math.max(1,Math.ceil(left/60))+' min)';
+ $('nm').textContent=left<=0?'rolling over…':'(in '+Math.max(1,Math.ceil(left/60))+' min)';
 }
 async function pollSignals(){
  try{const r=await fetch('/api/signals');S=await r.json();offset=S.now-Date.now();render();if(S.price&&range==='1h')price(S.price)}
@@ -205,7 +218,7 @@ async function drawer(){
  if(S){$('d-sig').innerHTML=['5m','15m'].map(k=>{const s=S.signals[k];if(!s)return`<div class="box"><b>${k}</b> <span class="mut">waiting for first signal</span></div>`;
   const eng=Object.entries(s.engines||{}).map(([n,v])=>`${n} ${pc(v)}`).join(' · ')||'–';
   return`<div class="box"><b>${k}: ${s.action==='ENTER'?'ENTER '+s.direction:s.action}</b> <span class="mut">· P(up) ${pc(s.probabilityUp)} · confidence ${pc(s.confidence)} · risk ${esc(s.risk.level)}</span><br>
-  ${[...s.risk.reasons,...(s.risk.info||[])].map(chip).join('')||'<span class="mut">All checks passed</span>'}<br><span class="mut">Engines (P up): ${esc(eng)}<br>Model ${esc(s.modelVersion||'–')} · published ${new Date(s.publishedAt).toLocaleTimeString()}</span></div>`}).join('')}
+  ${[...s.risk.reasons,...(s.risk.info||[])].map(chip).join('')||'<span class="mut">All checks passed</span>'}<br><span class="mut">Engines (P up): ${esc(eng)}<br>${S.quant?.[k]?`Quant test (P up) ${pc(S.quant[k].pUp)} · ${esc(S.quant[k].regime.label)}<br>`:''}Model ${esc(s.modelVersion||'–')} · published ${new Date(s.publishedAt).toLocaleTimeString()}</span></div>`}).join('')}
  try{const h=await(await fetch('/api/health')).json();
   $('d-health').innerHTML=`<div class="box"><b>${esc(h.status)}</b> <span class="mut">· price feed ${h.feedAgeMs==null?'–':Math.round(h.feedAgeMs/1000)+'s'} old</span></div>`+
    h.issues.map(i=>`<div class="box"><span class="chip ${i.level==='critical'?'r':i.level==='warn'?'a':'i'}">${esc(i.level)}</span> <b>${esc(i.src)}</b><br><span class="mut">${esc(i.msg)}</span></div>`).join('')}catch{$('d-health').innerHTML='<div class="box mut">Backend unreachable</div>'}

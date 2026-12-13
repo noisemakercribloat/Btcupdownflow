@@ -25,7 +25,7 @@ Known gaps (next milestones): the reference is a Binance proxy, not the real Cha
 | `server/fusion.js` | Price, flow and sentiment engines combined in logit space; missing engines are dropped, conflicts flagged |
 | `server/calibration.js` | Platt scaling per horizon, fitted from the ledger, accepted only if it beats raw Brier on later unseen contracts (needs 100+ settled) |
 | `server/risk.js` | Risk governor: stale data, no reference, near-50/50, no edge, wide spread, thin book, engine conflict. All thresholds in one `CFG` (untuned priors) |
-| `server/signal.js` | Signal Lock: published signal changes every 240s, or immediately on stale data / contract rollover / expiry |
+| `server/signal.js` | Signal manager: see "Confluence and signal timing" below |
 | `server/health.js`, `server/chart.js` | Feed health with structured issues; chart data |
 
 API (old `/api/state` and `/api/ledger` kept): `/api/signals`, `/api/signals/history`, `/api/health`, `/api/engines`, `/api/performance`, `/api/markets`, `/api/models`, `/api/chart?range=1h|4h|1D|1W`.
@@ -63,3 +63,9 @@ The AI layer works with any OpenAI-compatible provider (OpenAI: `QWEN_BASE_URL=h
 `server/sentiment.js` averages the order-book money lean into one sample per 30s, forecasts the next-5m and next-15m sentiment every 4 min (long-run mean + learned persistence), and scores every forecast against what actually happened (error vs a "stays the same" baseline, plus whether it called BTC's direction). History persists in `DATA_DIR/sentiment.json`. Forecasts feed the 30¢-touch simulation as a drift.
 
 Forecast method: a ridge regression over fast sentiment, slow (~30 min) sentiment, momentum and BTC's recent return is trained on the app's own history and used only if it beats the best naive baseline on held-out data; otherwise it falls back to mean + persistence. Strength (weak/moderate/strong) is measured against how much sentiment normally swings, so a strong call appears only when sentiment is unusual.
+
+## Quant engine (shadow)
+`server/quant.js`: Kalman, GARCH, HMM, Monte Carlo, Bayesian combiner. Compare at `/api/quant`; it does not drive signals yet.
+
+## Confluence and signal timing
+The 240s Signal Lock is gone: ENTER needs 10s of agreement, is withdrawn after 6s. `server/confluence.js` scores BTC direction for 5m/15m (`/api/confluence`), recorded in `confluence.json`.
