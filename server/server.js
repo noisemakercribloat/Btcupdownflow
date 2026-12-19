@@ -47,6 +47,7 @@ async function tick(){
       resolutionSource:c.resolutionSource,rules:c.rules,w,sent,smooth:V.now,gap:mkt!=null&&p.pUp!=null?p.pUp-mkt:null,fused:A,...p};
   }).sort((a,b)=>a.start-b.start||a.h-b.h);
   state.analyses=analyses;
+  state.terminalMarkets=cs.filter(c=>c.up&&c.dn&&c.end*1000>now-5000&&c.start*1000<now+2*c.h*60e3).map(c=>({slug:c.slug,h:c.h,start:c.start,end:c.end,ref:c.ref??null,up:c.up,dn:c.dn}));  // token ids for terminal.html websockets
   // Published signals: change only when checks hold (or at once on rollover / stale data) and are frozen into the ledger.
   for(const s of SG.step(now,analyses,true)){const c=cs.find(x=>x.slug===s.slug);if(c)ledger.recordSignal(c,s)}
   state.indicators={price:I.px,rsi:I.rsi,macd:I.macd,ema9:I.ema9,ema21:I.ema21,vwap:I.vwap,volDelta:I.volDelta,obi:I.obi,sigma1m:I.sigma,regime:I.regime,
@@ -107,6 +108,7 @@ const server=http.createServer(async(q,r)=>{
   if(P==='/api/state')return json({...state,insight:qwen.insight,feedAgeMs:Date.now()-feed.t,feedError:feed.err});
   if(P==='/api/ledger')return json({stats:ledger.stats(),touch:ledger.touchStats(),recent:ledger.recent(60)});
   // New endpoints
+  if(P==='/api/terminal/markets')return json({markets:state.terminalMarkets||[]});
   if(P==='/api/signals')return json(signalsView());
   if(P==='/api/signals/history')return json({signals:SG.history.slice(0,Number(u.searchParams.get('n'))||50)});
   if(P==='/api/health')return json({...(state.health||{ok:false,status:'OFFLINE',issues:[]}),polymarketErrors:pmErrs,tradeflowAgeMs:TF.flow.t?Date.now()-TF.flow.t:null});

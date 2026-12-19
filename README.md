@@ -72,3 +72,6 @@ The 240s Signal Lock is gone: ENTER needs 10s of agreement, is withdrawn after 6
 
 ## Touch risk (main screen)
 `server/touch.js`: one frozen forecast per window of ONE side vs BOTH sides reaching 30c. Records in `touch.json`, scores at `/api/touch`.
+
+## Terminal (`/terminal.html`)
+Live order-flow screen modelled on aggr.trade and flowsurface. No signals or predictions, data only. Browser connects straight to the exchanges over WebSocket: Binance spot and USDT perp (trades, liquidations, mark price), Bybit, Coinbase, Polymarket CLOB book (live Up/Down bid and ask) and the Polymarket Chainlink BTC/USD stream. Chart candles (5s/15s/30s/1m) are built from raw trades, with buy/sell volume and CVD below, plus the price-to-beat lines for the live 5m and 15m windows. `server.js` only adds `/api/terminal/markets` (token ids and reference). `?sim=1` runs it on fake data to check the layout.
