@@ -8,7 +8,7 @@ export async function replay(files, o = {}) {
   const tr = new Trader(cfg, { balance: o.balance ?? 1000, cfg: o.cfg });
   for (const f of files) for await (const line of readline.createInterface({ input: fs.createReadStream(f), crlfDelay: Infinity })) {
     if (!line) continue; let e; try { e = JSON.parse(line); } catch { continue; }
-    if (['markets', 'pm', 'cl', 'bn'].includes(e.k)) tr.ingest(e.k, e.d, e.t);
+    if (['markets', 'pm', 'cl', 'bn', 'cb'].includes(e.k)) tr.ingest(e.k, e.d, e.t);
   }
   return tr;
 }

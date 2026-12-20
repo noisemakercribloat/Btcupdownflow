@@ -90,6 +90,13 @@ t('pipeline: raw-format recording replays, balance == start + engine P&L, nothin
   const tr = replayAll(); assert.ok(tr.a.seen >= 12); near(tr.a.balance - 1000, sumPnl(tr), 1e-6); assert.ok(Number.isFinite(tr.a.balance));
   assert.ok(Object.values(tr.a.tot).reduce((a, x) => a + x.fills, 0) > 0); assert.ok(tr.report().advice.length > 0);
 });
+t('pipeline: still trades with Binance and Coinbase both down (Chainlink and book only)', () => {
+  const tr = replayAll({}, [...events({ windows: 12 })].filter(e => e.k !== 'bn')); assert.ok(tr.a.tot.arb.fills > 0); assert.ok(tr.a.cnt.staleTicks < 200, 'stale ' + tr.a.cnt.staleTicks);
+});
+t('pipeline: Coinbase prints replace a dead Binance feed as the fast price', () => {
+  const tr = new Trader(cfg, { balance: 1000 }); tr.nt = 10000; tr.ingest('cb', JSON.stringify({ type: 'match', price: '87001.5' }), 10000); assert.equal(tr.src(), 87001.5);
+  tr.ingest('bn', JSON.stringify({ data: { e: 'aggTrade', p: '87000', T: 10100 } }), 10100); assert.equal(tr.src(), 87000);
+});
 t('pipeline: a lost-message gap is caught once, buying pauses, a fresh snapshot recovers', () => {
   const tr = replayAll(); assert.ok(tr.a.cnt.gaps >= 1 && tr.a.cnt.gaps < 10, 'gaps ' + tr.a.cnt.gaps); assert.equal(tr.rs, tr.a.cnt.resyncs); assert.ok(tr.a.cnt.resyncs >= 1);
 });

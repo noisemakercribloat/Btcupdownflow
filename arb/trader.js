@@ -21,21 +21,24 @@ export class Trader {
     this.a = o.state || freshState(o.balance ?? 1000); this.c.risk.kill = this.c.risk.kill || this.a.kill;
     this.risk = new Risk(this.c); this.eng = [Arb(this.c), Hedge(this.c), Dir(this.c)];
     this.books = new Map(); this.cl = []; this.bn = null; this.basis = 0; this.s1 = []; this.s1t = 0; this.mk = []; this.win = null; this.nt = 0;
-    this.alive = 0; this.clAt = 0; this.bnAt = 0; this.day = ''; this.lastOpp = 0; this.lastResync = 0; this.ledger = [];
+    this.cb = null; this.cbAt = 0; this.alive = 0; this.clAt = 0; this.bnAt = 0; this.day = ''; this.lastOpp = 0; this.lastResync = 0; this.ledger = [];
     this.out = o.onLedger || (() => {}); this.resync = o.onResync || (() => {}); this.makeEx = o.makeEx || (cc => new SimEx(cc));
   }
   log(row) { this.ledger.push(row); if (this.ledger.length > 300) this.ledger.shift(); this.out(row); }
   book(id) { let b = this.books.get(id); if (!b) { b = new Book(); this.books.set(id, b); } return b; }
   view(id) { const b = this.books.get(id); if (!b || b.stale || (!b.bids.size && !b.asks.size)) return null; return { bids: b.levels('bids').slice(0, 10), asks: b.levels('asks').slice(0, 10) }; }
-  fast() { return this.bn != null ? this.bn + this.basis : (this.cl.length ? this.cl[this.cl.length - 1].p : null); }
+  src() { const t = this.nt; if (this.bn != null && t - this.bnAt < 5000) return this.bn; if (this.cb != null && t - this.cbAt < 5000) return this.cb; return null; }
+  fast() { const s = this.src(); return s != null ? s + this.basis : (this.cl.length ? this.cl[this.cl.length - 1].p : null); }
 
   ingest(k, d, t) {
     this.advance(t);
     if (k === 'markets') { this.mk = (J(d) || []).filter(m => m.h === 5 && m.up && m.dn); return; }
     if (k === 'cl') { const m = J(d), p = m?.payload; if (!p || p.value == null) return; const x = { t: p.timestamp || t, p: +p.value }; this.cl.push(x); this.clAt = t;
-      if (this.cl.length > 1200) this.cl.splice(0, 300); if (this.bn != null) this.basis = this.basis * 0.9 + (x.p - this.bn) * 0.1; return; }
+      if (this.cl.length > 1200) this.cl.splice(0, 300); const sp = this.src(); if (sp != null) this.basis = this.basis * 0.9 + (x.p - sp) * 0.1; return; }
     if (k === 'bn') { const m = J(d), x = m?.data || m; if (x?.e !== 'aggTrade') return; this.bn = +x.p; this.bnAt = t;
       if (t - this.s1t >= 1000) { this.s1t = t; this.s1.push(this.fast()); if (this.s1.length > 130) this.s1.shift(); } return; }
+    if (k === 'cb') { const m = J(d); if (m && (m.type === 'match' || m.type === 'last_match')) { this.cb = +m.price; this.cbAt = t;
+      if (t - this.s1t >= 1000 && t - this.bnAt >= 5000) { this.s1t = t; this.s1.push(this.fast()); if (this.s1.length > 130) this.s1.shift(); } } return; }
     if (k === 'pm') {
       this.alive = t; const m = J(d); if (!m) return;
       for (const e of Array.isArray(m) ? m : [m]) {
@@ -64,7 +67,7 @@ export class Trader {
     const books = { up: bu, dn: bd };
     for (const e of w.ex.step(t, books)) this.fill(e, t);
     if (w.open == null || tau < 1) return;
-    const healthy = t - this.clAt < 6000 && t - this.bnAt < 6000, age = t - this.alive;
+    const healthy = t - this.clAt < 6000, age = t - this.alive;
     const stale = !healthy || age > this.c.risk.staleMs; if (stale) this.a.cnt.staleTicks++;
     const ap = tau < 60 ? this.twap(m.end * 1000 - 60000, t) : null, ex = w.ex;
     const x = { now: t, t: t / 1000 - m.start, tau, books, bookAgeMs: age, bookStale: stale, fast: this.fast(), open: w.open, sigma: this.sigma(), avgPast: ap ? ap.v : 0,
@@ -103,7 +106,7 @@ export class Trader {
     for (const e of ENG) { const x = a.tot[e], mean = x.n ? x.s / x.n : 0, v = x.n > 1 ? Math.max(0, (x.ss - x.n * mean * mean) / (x.n - 1)) : 0; eng[e] = { ...x, mean, se: x.n > 1 ? Math.sqrt(v / x.n) : null }; tp += x.pnl; }
     const r = { account: { start: a.start, balance: +a.balance.toFixed(2), pnl: +(a.balance - a.start).toFixed(2), pct: +(100 * (a.balance - a.start) / a.start).toFixed(2), since: a.since, kill: this.c.risk.kill },
       eng, cnt: a.cnt, seen: a.seen, opps: a.cnt.opps, rej: this.risk.rej, lat: { p50: pct(a.lat, .5), p95: pct(a.lat, .95), p99: pct(a.lat, .99) },
-      health: { cl: Date.now() - this.clAt, bn: Date.now() - this.bnAt, pm: Date.now() - this.alive, books: this.books.size }, recent: a.windows.slice(-20).reverse(), eq: a.eq.slice(-600), now: this.win ? { slug: this.win.m.slug, open: this.win.open } : null };
+      health: { cl: Date.now() - this.clAt, bn: Date.now() - this.bnAt, cb: Date.now() - this.cbAt, pm: Date.now() - this.alive, books: this.books.size }, recent: a.windows.slice(-20).reverse(), eq: a.eq.slice(-600), now: this.win ? { slug: this.win.m.slug, open: this.win.open } : null };
     r.advice = diagnose(r); return r;
   }
   text() {

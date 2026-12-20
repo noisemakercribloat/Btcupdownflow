@@ -13,6 +13,7 @@ button{background:var(--bg);color:var(--tx);border:1px solid var(--ln);border-ra
 <div id="main" style="display:none">
 <div class="card"><div class="mu">Paper balance</div><div id="bal">-</div><div id="pl"></div><div class="mu" id="meta"></div><div style="margin-top:8px" id="chips"></div></div>
 <div class="card"><canvas id="eq"></canvas></div>
+<details class="card"><summary><b>Feed details</b> <span class="mu">(tap if a feed is red)</span></summary><div id="diag" style="font-size:12px;word-break:break-all"></div></details>
 <div class="card"><b>Engines</b><table id="eng"></table></div>
 <div class="card"><b>What to look at</b><div id="adv"></div></div>
 <div class="card"><b>Counters</b><div id="cnt"></div></div>
@@ -25,8 +26,9 @@ async function load(){try{const r=await(await fetch('/api/arb/status')).json();i
 $('off').style.display='none';$('main').style.display='block';const a=r.account;$('bal').textContent=m(a.balance);
 $('pl').innerHTML=`<span class="${a.pnl>=0?'up':'dn'}">${f(a.pnl)} (${f(a.pct)}%)</span> from ${m(a.start)}`;
 const days=(Date.now()-a.since)/864e5;$('meta').textContent=`${r.seen} windows over ${days<1?(days*24).toFixed(1)+' h':days.toFixed(1)+' days'}${a.kill?' · BUYING STOPPED':''}`;
-const age=x=>x<15000,fd=r.feeds||{};$('chips').innerHTML=[['Polymarket','pm'],['Chainlink','cl'],['Binance','bn']].map(([n,k])=>`<span class="chip ${fd[k]&&age(r.health[k])?'ok':'bad'}"><i></i>${n}</span>`).join('');
+const age=x=>x<15000,fd=r.feeds||{};$('chips').innerHTML=[['Polymarket','pm'],['Chainlink','cl'],['Binance','bn'],['Coinbase','cb']].map(([n,k])=>`<span class="chip ${fd[k]&&age(r.health[k])?'ok':'bad'}"><i></i>${n}</span>`).join('');
 $('eng').innerHTML='<tr><th>engine</th><th>P&L</th><th>windows</th><th>per window</th><th>win %</th></tr>'+['arb','hedge','dir'].map(e=>{const x=r.eng[e];return`<tr><td>${e}</td><td class="${x.pnl>=0?'up':'dn'}">${f(x.pnl)}</td><td>${x.n}</td><td>${f(x.mean)}${x.se!=null?' ±'+(2*x.se).toFixed(2):''}</td><td>${x.n?Math.round(100*x.wins/x.n):'-'}</td></tr>`}).join('');
+$('diag').innerHTML=Object.entries(r.diag||{}).map(([k,d])=>`<div class="row" style="display:block"><b>${k}</b> ${fd[k]?'connected':'NOT connected'} · opens ${d.opens} · messages ${d.msgs} · closes ${d.closes}<br><span class="mu">${d.url}</span>${d.lastClose?`<br>last close: code ${d.lastClose.code} ${d.lastClose.reason||''}`:''}${d.lastError?`<br>last error: ${d.lastError}`:''}${d.sample?`<br>first message: ${d.sample.replace(/</g,'&lt;')}`:''}</div>`).join('');
 $('adv').innerHTML=r.advice.map(x=>`<div class="adv ${x.lvl}">${x.msg}</div>`).join('');
 const c=r.cnt;$('cnt').innerHTML=[['Taker pairs seen',r.opps],['Taker fills / killed',c.matchedTaker+' / '+c.rejectedTaker],['Maker bids posted / filled',c.makerPosted+' / '+c.makerFilled],['Lone-leg windows',c.lone],['Fees paid',m(c.fees)],['Fill latency p50/p95 ms',r.lat.p50+' / '+r.lat.p95],['Feed gaps handled',c.gaps],['Risk rejects',Object.entries(r.rej).map(([k,v])=>k+' '+v).join(', ')||'none']].map(([a,b])=>`<div class="row"><span class="mu">${a}</span><span>${b}</span></div>`).join('');
 $('rec').innerHTML='<tr><th>window</th><th>arb</th><th>hedge</th><th>dir</th><th>balance</th></tr>'+r.recent.map(w=>`<tr><td>${new Date(w.start*1000).toISOString().slice(11,16)}</td>${['arb','hedge','dir'].map(e=>`<td class="${w.pnl[e]>0?'up':w.pnl[e]<0?'dn':''}">${w.pnl[e]?f(w.pnl[e]):'·'}</td>`).join('')}<td>${w.bal.toFixed(0)}</td></tr>`).join('');
