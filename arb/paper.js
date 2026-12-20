@@ -30,7 +30,7 @@ export async function start(o = {}) {
   setInterval(() => tr.advance(Date.now()), 100); setInterval(poll, 5000); setInterval(save, 20000); poll();
   console.log('[arb] paper trader running, balance', state.balance);
   return {
-    status: () => ({ ...tr.report(), feeds: feeds.st, off: feeds.off, diag: feeds.diag, mode: 'paper' }),
+    status: () => ({ ...tr.report(), feeds: feeds.st, feedOff: feeds.off, diag: feeds.diag, mode: 'paper' }),
     ledger: n => tr.ledger.slice(-n).reverse(),
     control: a => { if (a === 'kill') tr.c.risk.kill = true; else if (a === 'resume') tr.c.risk.kill = false;
       else if (a === 'reset') { tr.a = freshState(bal); tr.c.risk.kill = false; tr.risk.pnlDay = 0; tr.win = null; } else return { error: 'unknown action' }; save(); return { ok: true, kill: tr.c.risk.kill }; },

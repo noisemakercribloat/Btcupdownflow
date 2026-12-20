@@ -16,7 +16,7 @@ export function connectFeeds(onMsg, getIds) {
       w.__m = 0;
       w.onopen = () => { st[name] = 1; d.opens++; last[name] = Date.now(); onopen && onopen(w); w.__p = ping && setInterval(() => w.readyState === 1 && w.send(ping), every); };
       w.onmessage = e => { last[name] = Date.now(); d.msgs++; const s = String(e.data); if (++w.__m === 1) d.sample = s.slice(0, 240); if (tap && tap(w, s, d)) return; onMsg(name, s, last[name]); };
-      w.onclose = e => { st[name] = 0; clearInterval(w.__p); d.closes++; d.lastClose = { code: e.code, reason: String(e.reason || ''), at: Date.now() }; if (!w.__m) ui++; setTimeout(go, Math.min(1000 * d.closes, 5000)); };
+      w.onclose = e => { st[name] = 0; clearInterval(w.__p); d.closes++; d.lastClose = { code: e.code, reason: String(e.reason || ''), at: Date.now() }; if (d.stop) return; if (!w.__m) ui++; setTimeout(go, Math.min(1000 * d.closes, 5000)); };
       w.onerror = e => { d.lastError = String(e.message || e.error?.message || 'connection error'); try { w.close(); } catch {} };
     };
     go();
@@ -32,7 +32,9 @@ export function connectFeeds(onMsg, getIds) {
     // PolyBolt sends control frames (authed, subscribed, error) and data frames. Only data frames go to the trader.
     (w, s, d) => { let m; try { m = JSON.parse(s); } catch { return true; }
       if (m.op === 'authed') { w.send(JSON.stringify({ op: 'subscribe', rid: 's1', subscriptions: [{ channel: 'price.crypto', filter: { symbol: 'btcusd', provider: 'chainlink' } }] })); return true; }
-      if (m.op) { if (m.op === 'error') d.lastError = `${m.code || 'error'} ${m.message || ''}`.trim(); return true; }
+      if (m.op) { if (m.op === 'error') { d.lastError = `${m.code || 'error'} ${m.message || ''}`.trim();
+        // Bad credentials never fix themselves: stop retrying, mark the feed off so trading is not blocked on it.
+        if (m.code === 'auth_invalid') { d.stop = true; off.cl = true; d.lastError += ' (credentials rejected, feed switched off until you fix the variables and redeploy)'; try { w.close(); } catch {} } } return true; }
       return !m.channel; });
   mk('pm', 'wss://ws-subscriptions-clob.polymarket.com/ws/market', w => { const ids = getIds(); if (ids.length) w.send(JSON.stringify({ assets_ids: ids, type: 'market' })); }, 'PING', 5000);
   setInterval(() => { for (const k of Object.keys(socks)) if (st[k] && Date.now() - last[k] > 20000) { try { socks[k].close(); } catch {} } }, 5000);
