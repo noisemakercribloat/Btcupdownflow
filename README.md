@@ -75,3 +75,17 @@ The 240s Signal Lock is gone: ENTER needs 10s of agreement, is withdrawn after 6
 
 ## Terminal (`/terminal.html`)
 Live order-flow screen modelled on aggr.trade and flowsurface. No signals or predictions, data only. Browser connects straight to the exchanges over WebSocket: Binance spot and USDT perp (trades, liquidations, mark price), Bybit, Coinbase, Polymarket CLOB book (live Up/Down bid and ask) and the Polymarket Chainlink BTC/USD stream. Chart candles (5s/15s/30s/1m) are built from raw trades, with buy/sell volume and CVD below, plus the price-to-beat lines for the live 5m and 15m windows. `server.js` only adds `/api/terminal/markets` (token ids and reference). `?sim=1` runs it on fake data to check the layout.
+
+## Arb lab (`arb/` folder, `/arb.html`)
+Three strategy engines (arbitrage, hedge, directional) share one risk manager and one executor. Strategies never send orders themselves.
+
+Paper account on live data ($1,000 virtual):
+1. On Railway set `ARB_PAPER=1` and `ARB_TOKEN=<a secret you choose>`. Node 22+ is required (package.json now says so). Keep your volume and `DATA_DIR`.
+2. Redeploy, open `/arb.html`. The balance, equity curve, per-engine results, counters and a plain-language "what to look at" list update every 5 seconds.
+3. State is saved every 20 seconds and on every settled window, so restarts resume the same account. The buttons stop buying, resume, or reset to $1,000 (they need `ARB_TOKEN`).
+4. `ARB_RECORD=1` also saves the raw feeds (about hundreds of MB a day) so you can replay them with different settings: `npm run arb:replay -- data/arb-paper/raw/<day>.jsonl --set arb.makerBid=0.44 --set dir.on=0`.
+
+Other commands: `npm run arb:test` (23 tests plus simulations), `npm run arb:sim`, `npm run arb:record`, `npm run arb:synth` (fake recording in the real message formats).
+
+Live trading (`arb/live.js`) is locked and untested against the real exchange. Read its header, install `@polymarket/client viem` on the machine that runs it, and run `npm run arb:live-check` before anything else.
+Simulated and paper profit depends on assumptions (maker fills only on trade-through, settlement on a 60 s Chainlink average, 150 ms taker delay). Check them against `arb/config.js` and Polymarket's docs.

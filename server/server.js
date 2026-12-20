@@ -100,6 +100,8 @@ function signalsView(now=Date.now()){
     summary:{confidence:best?best.confidence:null,sentiment,sentimentScore:lean??null,risk}};
 }
 const MIME={'.html':'text/html','.js':'text/javascript','.css':'text/css'};
+let ARB=null;
+if(process.env.ARB_PAPER==='1')import('../arb/paper.js').then(m=>m.start({base:'http://127.0.0.1:'+(process.env.PORT||3000)})).then(a=>{ARB=a}).catch(e=>console.error('[arb] not started:',e.message));
 const server=http.createServer(async(q,r)=>{
   const u=new URL(q.url,'http://x');r.setHeader('Access-Control-Allow-Origin','*');
   const json=(o,code=200)=>{r.statusCode=code;r.setHeader('Content-Type','application/json');r.setHeader('Cache-Control','no-store');r.end(JSON.stringify(o))};
@@ -108,6 +110,9 @@ const server=http.createServer(async(q,r)=>{
   if(P==='/api/state')return json({...state,insight:qwen.insight,feedAgeMs:Date.now()-feed.t,feedError:feed.err});
   if(P==='/api/ledger')return json({stats:ledger.stats(),touch:ledger.touchStats(),recent:ledger.recent(60)});
   // New endpoints
+  if(P==='/api/arb/status')return json(ARB?ARB.status():{off:true});
+  if(P==='/api/arb/ledger')return json(ARB?ARB.ledger(Number(u.searchParams.get('n'))||60):[]);
+  if(P==='/api/arb/control')return(q.method==='POST'&&ARB&&process.env.ARB_TOKEN&&u.searchParams.get('token')===process.env.ARB_TOKEN)?json(ARB.control(u.searchParams.get('action'))):json({error:'forbidden'},403);
   if(P==='/api/terminal/markets')return json({markets:state.terminalMarkets||[]});
   if(P==='/api/signals')return json(signalsView());
   if(P==='/api/signals/history')return json({signals:SG.history.slice(0,Number(u.searchParams.get('n'))||50)});
