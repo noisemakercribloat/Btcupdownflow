@@ -89,3 +89,11 @@ Other commands: `npm run arb:test` (23 tests plus simulations), `npm run arb:sim
 
 Live trading (`arb/live.js`) is locked and untested against the real exchange. Read its header, install `@polymarket/client viem` on the machine that runs it, and run `npm run arb:live-check` before anything else.
 Simulated and paper profit depends on assumptions (maker fills only on trade-through, settlement on a 60 s Chainlink average, 150 ms taker delay). Check them against `arb/config.js` and Polymarket's docs.
+
+## Chainlink feed (PolyBolt)
+
+Polymarket retired the old RTDS price feed (`ws-live-data.polymarket.com`) and moved it to PolyBolt (`wss://ws-live-v2.polymarket.com/ws`). PolyBolt needs your CLOB API credentials and, for Chainlink prices, your Chainlink Data Streams key. Set these on the server (Railway), never in the browser:
+
+`POLYMARKET_API_KEY`, `POLYMARKET_API_SECRET`, `POLYMARKET_API_PASSPHRASE`, `CHAINLINK_API_KEY`
+
+Without the three CLOB values the Chainlink feed stays off. The paper trader keeps running on Binance and Coinbase, uses the market's own reference price as the window open, and waits for Polymarket's official outcome to settle. P&L is less reliable in that mode. Polymarket enforces the provider pin and Chainlink key from 2026-11-30, so the code already sends both.

@@ -61,7 +61,7 @@ const VEN={BS:{n:'BINANCE',c:'#f0b90b',t:'S'},BF:{n:'BINANCE_FUTURES',c:'#f0b90b
 let cfg={on:{BS:1,BF:1,BY:1,CB:1},min:20000,big:100000,huge:500000,tf:5,bars:90};
 try{Object.assign(cfg,JSON.parse(localStorage.cfg||'{}'))}catch{}
 const save=()=>{try{localStorage.cfg=JSON.stringify(cfg)}catch{}};
-const en={...cfg.on,PM:1,CL:1},st={};
+const en={...cfg.on,PM:1,CL:0},st={};
 const TFS=[5,15,30,60],C={};TFS.forEach(t=>C[t]=[]);
 let cvd=0,last=null,mark=null,cl=null,lastDir=1;
 
@@ -114,7 +114,7 @@ feeds.BY=conn('BY','wss://stream.bybit.com/v5/public/linear',{open:w=>w.send('{"
 feeds.CB=conn('CB','wss://ws-feed.exchange.coinbase.com',{open:w=>w.send('{"type":"subscribe","product_ids":["BTC-USD"],"channels":["matches"]}'),
   msg:d=>{const x=JSON.parse(d);if(x.type==='match'||x.type==='last_match')onTrade('CB',Date.parse(x.time),+x.price,+x.size,x.side==='sell')}});
 
-// ---------- polymarket: live book over websocket, chainlink over RTDS ----------
+// ---------- polymarket: live book over websocket. The old Chainlink RTDS feed is retired and PolyBolt needs secret API keys, so CL stays off in the browser ----------
 const PM={mk:[],ids:'',bk:{}};
 const bk=id=>PM.bk[id]||(PM.bk[id]={bid:new Map(),ask:new Map(),bb:null,ba:null});
 function best(b){let bb=0,ba=1;for(const[p,s]of b.bid)if(s>0&&+p>bb)bb=+p;for(const[p,s]of b.ask)if(s>0&&+p<ba)ba=+p;b.bb=bb;b.ba=ba}
@@ -207,7 +207,7 @@ function sim(){
 size();tbPaint();paint();
 setInterval(draw,50);setInterval(pmRender,250);
 if(SIM)sim();else{
-  backfill().then(()=>{for(const k of['BS','BF','BY','CB'])if(en[k])feeds[k].go();feeds.CL.go();feeds.PM.go()});
+  backfill().then(()=>{for(const k of['BS','BF','BY','CB'])if(en[k])feeds[k].go();feeds.PM.go()});
   pmPoll();setInterval(pmPoll,5000);
 }
 </script></body></html>

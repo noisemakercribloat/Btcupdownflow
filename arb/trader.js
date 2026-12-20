@@ -22,7 +22,7 @@ export class Trader {
     this.risk = new Risk(this.c); this.eng = [Arb(this.c), Hedge(this.c), Dir(this.c)];
     this.books = new Map(); this.cl = []; this.bn = null; this.basis = 0; this.s1 = []; this.s1t = 0; this.mk = []; this.win = null; this.nt = 0;
     this.cb = null; this.cbAt = 0; this.alive = 0; this.clAt = 0; this.bnAt = 0; this.day = ''; this.lastOpp = 0; this.lastResync = 0; this.ledger = [];
-    this.out = o.onLedger || (() => {}); this.resync = o.onResync || (() => {}); this.makeEx = o.makeEx || (cc => new SimEx(cc));
+    this.clOff = o.clOff || (() => false); this.out = o.onLedger || (() => {}); this.resync = o.onResync || (() => {}); this.makeEx = o.makeEx || (cc => new SimEx(cc));
   }
   log(row) { this.ledger.push(row); if (this.ledger.length > 300) this.ledger.shift(); this.out(row); }
   book(id) { let b = this.books.get(id); if (!b) { b = new Book(); this.books.set(id, b); } return b; }
@@ -33,8 +33,12 @@ export class Trader {
   ingest(k, d, t) {
     this.advance(t);
     if (k === 'markets') { this.mk = (J(d) || []).filter(m => m.h === 5 && m.up && m.dn); return; }
-    if (k === 'cl') { const m = J(d), p = m?.payload; if (!p || p.value == null) return; const x = { t: p.timestamp || t, p: +p.value }; this.cl.push(x); this.clAt = t;
-      if (this.cl.length > 1200) this.cl.splice(0, 300); const sp = this.src(); if (sp != null) this.basis = this.basis * 0.9 + (x.p - sp) * 0.1; return; }
+    if (k === 'cl') { const m = J(d), p = m?.payload; if (!p) return;
+      // PolyBolt: snapshot frames carry payload.data[] (last two minutes), live frames carry payload.value. Old RTDS frames also had payload.value.
+      const pts = Array.isArray(p.data) ? p.data.map(q => ({ t: q.timestamp, p: +(q.full_accuracy_value ?? q.value) })) : p.value != null ? [{ t: p.timestamp || t, p: +(p.full_accuracy_value ?? p.value) }] : [];
+      for (const x of pts) { if (!isFinite(x.p) || !x.t) continue; if (this.cl.length && x.t <= this.cl[this.cl.length - 1].t) continue; this.cl.push(x); this.clAt = t;
+        const sp = this.src(); if (sp != null && !m.snapshot) this.basis = this.basis * 0.9 + (x.p - sp) * 0.1; }
+      if (this.cl.length > 1200) this.cl.splice(0, 300); return; }
     if (k === 'bn') { const m = J(d), x = m?.data || m; if (x?.e !== 'aggTrade') return; this.bn = +x.p; this.bnAt = t;
       if (t - this.s1t >= 1000) { this.s1t = t; this.s1.push(this.fast()); if (this.s1.length > 130) this.s1.shift(); } return; }
     if (k === 'cb') { const m = J(d); if (m && (m.type === 'match' || m.type === 'last_match')) { this.cb = +m.price; this.cbAt = t;
@@ -67,7 +71,7 @@ export class Trader {
     const books = { up: bu, dn: bd };
     for (const e of w.ex.step(t, books)) this.fill(e, t);
     if (w.open == null || tau < 1) return;
-    const healthy = t - this.clAt < 6000, age = t - this.alive;
+    const healthy = this.clOff() ? this.src() != null : t - this.clAt < 6000, age = t - this.alive;
     const stale = !healthy || age > this.c.risk.staleMs; if (stale) this.a.cnt.staleTicks++;
     const ap = tau < 60 ? this.twap(m.end * 1000 - 60000, t) : null, ex = w.ex;
     const x = { now: t, t: t / 1000 - m.start, tau, books, bookAgeMs: age, bookStale: stale, fast: this.fast(), open: w.open, sigma: this.sigma(), avgPast: ap ? ap.v : 0,

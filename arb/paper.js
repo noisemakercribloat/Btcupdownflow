@@ -13,7 +13,7 @@ export async function start(o = {}) {
   const sf = path.join(dir, 'state.json'), lf = fs.createWriteStream(path.join(dir, 'ledger.jsonl'), { flags: 'a' });
   let state; try { state = JSON.parse(fs.readFileSync(sf, 'utf8')); console.log('[arb] resumed paper account, balance', state.balance); } catch { state = freshState(bal); }
   let ids = [], feeds, raw = null, rawDay = '';
-  const tr = new Trader(cfg, { state, onLedger: row => { if (row.type !== 'fill' || row.status === 'MATCHED') lf.write(JSON.stringify(row) + '\n'); if (row.type === 'window') { save(); official(row); } }, onResync: () => feeds?.reopen('pm') });
+  const tr = new Trader(cfg, { state, onLedger: row => { if (row.type !== 'fill' || row.status === 'MATCHED') lf.write(JSON.stringify(row) + '\n'); if (row.type === 'window') { save(); official(row); } }, onResync: () => feeds?.reopen('pm'), clOff: () => !!feeds?.off.cl });
   const save = () => { try { tr.a.kill = tr.c.risk.kill; fs.writeFileSync(sf + '.tmp', JSON.stringify(tr.a)); fs.renameSync(sf + '.tmp', sf); } catch (e) { console.error('[arb] save failed', e.message); } };
   const keep = (+process.env.ARB_KEEP_DAYS || 2) * 864e5;
   const rec = (k, d, t) => { if (process.env.ARB_RECORD !== '1') return; const day = new Date(t).toISOString().slice(0, 10);
@@ -30,7 +30,7 @@ export async function start(o = {}) {
   setInterval(() => tr.advance(Date.now()), 100); setInterval(poll, 5000); setInterval(save, 20000); poll();
   console.log('[arb] paper trader running, balance', state.balance);
   return {
-    status: () => ({ ...tr.report(), feeds: feeds.st, diag: feeds.diag, mode: 'paper' }),
+    status: () => ({ ...tr.report(), feeds: feeds.st, off: feeds.off, diag: feeds.diag, mode: 'paper' }),
     ledger: n => tr.ledger.slice(-n).reverse(),
     control: a => { if (a === 'kill') tr.c.risk.kill = true; else if (a === 'resume') tr.c.risk.kill = false;
       else if (a === 'reset') { tr.a = freshState(bal); tr.c.risk.kill = false; tr.risk.pnlDay = 0; tr.win = null; } else return { error: 'unknown action' }; save(); return { ok: true, kill: tr.c.risk.kill }; },
